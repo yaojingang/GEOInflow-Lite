@@ -1,6 +1,6 @@
 {
   "name": "geoinflow-lite",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "description": "同时看清真人访客与 AI 流量的轻量统计系统",
   "type": "module",
   "private": true,

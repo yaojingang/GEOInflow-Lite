@@ -16,47 +16,112 @@ GEOInflow Lite 是 [GEOInflow](https://github.com/yaojingang/GEOInflow) 的轻�
 - **AI 引荐** 查看 ChatGPT、豆包、Kimi、DeepSeek 等平台带来的访问和转化。
 - **站点体检** 检查 robots.txt、站点地图、首页正文和抓取失败记录。
 
-## 本地演示
+## 下载安装包
 
-需要 Node.js 22.16 或更高版本。
+[下载最新版 ZIP](https://github.com/yaojingang/GEOInflow-Lite/releases/latest/download/GEOInflow-Lite.zip) · [SHA-256 校验文件](https://github.com/yaojingang/GEOInflow-Lite/releases/latest/download/SHA256SUMS.txt) · [所有版本](https://github.com/yaojingang/GEOInflow-Lite/releases)
+
+安装包包含程序、离线 IP 库和部署配置。准备好 Node.js 22.16 或更高版本，或使用 Docker Compose。无需安装 npm 依赖或单独构建前端。
+
+在 Linux 上可用以下命令下载并校验。升级已有实例请先看[升级说明](#升级说明)。
+
+```sh
+release=https://github.com/yaojingang/GEOInflow-Lite/releases/latest/download
+curl -fLO "$release/GEOInflow-Lite.zip" &&
+curl -fLO "$release/SHA256SUMS.txt" &&
+sha256sum -c SHA256SUMS.txt &&
+unzip GEOInflow-Lite.zip &&
+cd GEOInflow-Lite
+```
+
+也可以直接克隆源码，后续启动步骤相同。
 
 ```sh
 git clone https://github.com/yaojingang/GEOInflow-Lite.git
 cd GEOInflow-Lite
+```
+
+**首页和资源由 Node.js 在启动时生成并直接提供。** `public/` 存放前端源码，目录中没有 `index.html` 和带哈希的 `app.*.js`、`app.*.css` 属于正常情况。请通过下方地址访问后台，勿将项目目录或 `public/` 设为网站根目录。
+
+## 本地演示
+
+```sh
 node geoinflow.mjs demo --host 127.0.0.1
 ```
 
-首次运行会在 `demo-data/` 生成模拟数据。打开 [http://127.0.0.1:8931](http://127.0.0.1:8931)，用演示密码 `geoinflow-demo` 登录，选择「青禾照明官网」即可查看上图中的报表。
+打开 [http://127.0.0.1:8931](http://127.0.0.1:8931)，用演示密码 `geoinflow-demo` 登录，选择「青禾照明官网」查看报表。模拟数据保存在 `demo-data/`。
 
-演示密码公开，请只在本机运行。按 `Ctrl+C` 结束演示后，就可以用同一端口正式启动。直接用 Node.js 同时运行两个实例时，可在 `start` 命令后加 `--port 8932`，通过 [http://127.0.0.1:8932](http://127.0.0.1:8932) 打开正式后台。
+演示密码公开，请只在本机运行。按 `Ctrl+C` 结束演示后即可用同一端口正式启动。若要同时运行，可在正式启动命令后加 `--port 8932`。
 
 ## 正式安装
 
-在项目根目录选择以下一种方式启动。默认后台地址为 [http://127.0.0.1:8931](http://127.0.0.1:8931)。首次打开时，输入终端显示的安装码，设置管理员密码并添加网站。
+在解压或克隆得到的 `GEOInflow-Lite/` 目录里，选择一种方式启动。
 
-**直接运行**
+**Node.js 直接运行**。保持终端打开，首次启动时记下安装码。
 
-```bash
+```sh
 node geoinflow.mjs start --host 127.0.0.1
 ```
 
-**Linux 系统服务**
+**Linux 系统服务**。适用于使用 systemd 的服务器。请在系统路径安装 Node.js，确保 `sudo node -v` 显示 22.16 或更高版本。安装脚本会设置开机启动并显示安装码。
 
-适用于使用 systemd 的服务器。升级时在新版源码目录执行同一条命令，保留原数据。
-
-```bash
+```sh
 sudo sh deploy/install.sh
 ```
 
-**Docker**
+**Docker Compose**。宿主机只需 Docker 和 Compose，第二条命令可查看安装码。
 
-```bash
+```sh
 docker compose up -d --build
+docker compose logs geoinflow
 ```
 
-用 `docker compose logs geoinflow` 查看安装码。Docker 方式只需安装 Docker 和 Compose。
+### 首次设置
 
-正式使用请配置 HTTPS，否则 HTTPS 网站无法加载统计脚本。[deploy/nginx.conf](deploy/nginx.conf) 用于独立域名。需要使用现有域名时，选用 [deploy/nginx-subpath.conf](deploy/nginx-subpath.conf)，后台地址是 `https://你的网站/stats/`。宝塔用户可以在「网站 · 反向代理」中填写 `http://127.0.0.1:8931`。
+在服务器上运行 `curl -fsS http://127.0.0.1:8931/healthz`，正常时返回 `ok`。以上三种方式默认只在本机提供访问，无需对公网开放 8931 端口。
+
+- 装在本机时，打开 [http://127.0.0.1:8931](http://127.0.0.1:8931)。
+- 装在远程服务器时，可先在自己的电脑运行 `ssh -N -L 18931:127.0.0.1:8931 user@server`，将 `user@server` 换成 SSH 登录地址。保持连接，打开 [http://127.0.0.1:18931](http://127.0.0.1:18931)。配置好 HTTPS 后可以直接用域名访问。
+
+在「首次设置」页输入安装码，设置管理员密码并添加第一个网站。请勿公开安装码或包含安装码的日志。
+
+### Nginx 和宝塔反向代理
+
+正式接入 HTTPS 网站时，统计脚本也需要 HTTPS。将域名解析到服务器，配置证书，按访问地址选择一份配置。示例假设 Nginx 和统计服务在同一台主机上。
+
+| 后台地址 | 配置方法 |
+|---|---|
+| `https://stats.example.com/` | 用[独立域名配置](deploy/nginx.conf)，替换 `server_name`，在 HTTPS 站点保留 `location ^~ /`。只用于统计专用域名 |
+| `https://example.com/stats/` | 把[子路径配置](deploy/nginx-subpath.conf)放进现有网站的 `server` 块。保留 `location ^~ /stats/`、`proxy_pass` 末尾的斜杠和 `X-Forwarded-Prefix /stats` |
+
+`^~` 让后台资源优先走代理，避免站点的通用 JS、CSS 正则规则在磁盘上查找这些文件。子路径方式请用带末尾斜杠的 `/stats/` 访问。若手动设置了 `GI_URL`，请填写完整的对外地址，包含实际使用的子路径。
+
+**宝塔使用 Nginx 时**，在「网站」中打开对应站点的设置，先配置 SSL，再编辑该站点的反向代理配置。独立域名的目标地址填 `http://127.0.0.1:8931`。已有相同路径的 `location` 时，按上表修改原规则，避免重复添加。子路径方式只调整 `/stats/`，保留主站的路由和静态文件规则。
+
+保存后在面板检查配置并重载 Nginx。使用系统服务管理 Nginx 时可执行 `sudo nginx -t && sudo systemctl reload nginx`。
+
+### 后台白屏或提示加载失败
+
+先在服务器检查本机服务，再把 `base` 换成实际的 HTTPS 地址重试，例如 `https://example.com/stats`，末尾不加斜杠。命令会从当前首页读取真实的脚本和样式文件名。
+
+```sh
+base=http://127.0.0.1:8931
+curl -fsS "$base/healthz"
+echo
+curl -fsS "$base/" | grep -oE '(src|href)="app\.[a-zA-Z0-9_-]+\.(js|css)"' | cut -d'"' -f2 |
+while read -r file; do
+  curl -sS -o /dev/null -w "$file  %{http_code}  %{content_type}\n" "$base/$file"
+done
+```
+
+- 本机 `/healthz` 无响应时，先看启动日志，确认服务和端口。系统服务可用 `sudo journalctl -u geoinflow -n 50`。
+- 正常时会看到 `ok` 和两条 `200`，类型分别为 `text/css` 和 `text/javascript`。若本机正常，域名下返回 `404` 或 `text/html`，请检查上面的代理规则、静态文件缓存和主站的首页回退规则。
+- 若域名首页仍引用旧文件名，请清除反向代理和 CDN 的首页缓存，再强制刷新浏览器。打开开发者工具的「网络」面板，确认脚本、样式和 `api/me` 都能加载。
+
+### 升级说明
+
+先按[日常维护](#日常维护)备份数据。将新版解压到空目录，保留原配置和数据。直接运行时停止旧进程，用 `--data` 指向原数据目录的绝对路径。系统服务在新版目录重新执行 `sudo sh deploy/install.sh`。Docker 保持原 Compose 项目名和数据卷，重新执行 `docker compose up -d --build`。
+
+**已有 Nginx 或宝塔配置需手动更新**。升级程序不会改写站点配置。对照新版示例补上 `^~`，检查并重载 Nginx，再用上面的命令验证。
 
 ## 接入网站
 
@@ -143,7 +208,7 @@ ln -s "$PWD/skills/geoinflow-admin" "$HOME/.agents/skills/geoinflow-admin"
 
 ## 开发与贡献
 
-在项目根目录执行 `npm test` 运行测试，`npm run bench` 运行性能测试。服务端在 `src/`，后台界面在 `public/`。执行 `npm run prototype` 可生成支持离线浏览的 `prototype/原型-单文件.html`。
+开发和测试请使用 Git 克隆的完整源码。在项目根目录执行 `npm test` 运行测试，`npm run bench` 运行性能测试。服务端在 `src/`，后台界面在 `public/`。执行 `npm run prototype` 可生成支持离线浏览的 `prototype/原型-单文件.html`。
 
 欢迎提交 [Issue](https://github.com/yaojingang/GEOInflow-Lite/issues) 或 Pull Request。详见[贡献指南](CONTRIBUTING.md)和[安全报告说明](SECURITY.md)。
 

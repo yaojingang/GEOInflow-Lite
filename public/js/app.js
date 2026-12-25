@@ -147,6 +147,15 @@
   }
   GI.refreshSites = async () => { S.sites = await GI.api.get('sites'); if (S.site) S.site = S.sites.find(x => x.pid === S.site.pid) || S.site; if (S.site && side) { const p = side.querySelector('.site-pick'); p.querySelector('b').textContent = S.site.name; p.querySelector('span').textContent = S.site.domain; document.title = `${titleEl.textContent} · ${S.site.name}`; } };
   addEventListener('unhandledrejection', e => { const m = e.reason?.message; if (m && e.reason.code !== 401 && e.reason.code !== undefined) { e.preventDefault(); toast(m, true); } });
-  GI.start = () => { addEventListener('hashchange', route); route(); };
+  GI.start = () => {
+    // 部分浏览器在 CSS 返回 404 时仍会创建样式表，检查主题变量是否生效。
+    const boot = document.querySelector('#boot h1');
+    if (boot && !getComputedStyle(document.documentElement).getPropertyValue('--font')) {
+      boot.textContent = '统计后台样式加载失败';
+      return;
+    }
+    addEventListener('hashchange', route);
+    route();
+  };
   GI.route = route;
 })();
