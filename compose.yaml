@@ -1,7 +1,7 @@
 services:
   geoinflow:
     build: .
-    image: geoinflow-lite:1.1.1
+    image: geoinflow-lite:1.1.2
     restart: unless-stopped
     init: true
     ports:
