@@ -122,7 +122,14 @@ code, pre, .mono { font-family: var(--mono); font-size: 12.5px; }
 .icon-btn { width: 32px; height: 32px; display: grid; place-items: center; border-radius: 7px; color: var(--ink-2); }
 .icon-btn:hover { background: var(--hover); color: var(--ink); }
 
-.main { padding: 0 28px 48px; max-width: 1480px; width: 100%; margin: 0 auto; }
+.main { display: flex; flex-direction: column; min-height: 100vh; padding: 0 28px; max-width: 1480px; width: 100%; margin: 0 auto; }
+.app-footer {
+  display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 4px 16px;
+  margin-top: auto; padding: 20px 0; font-size: 12.5px; color: var(--ink-3);
+}
+.app-footer a { line-height: 28px; color: var(--ink-2); }
+.app-footer a:hover, .app-footer a:focus-visible { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+.app-footer a:active { transform: scale(.96); }
 .top { position: sticky; top: 0; z-index: 20; background: var(--bg); display: flex; align-items: center; gap: 10px; min-height: 60px; padding: 12px 0; flex-wrap: wrap; }
 .top h1 { font-size: 19px; font-weight: 650; letter-spacing: -.01em; margin-right: auto; }
 .menu-btn { display: none; }
@@ -309,7 +316,7 @@ td.path span { font-size: 12.5px; color: var(--ink-3); display: block; overflow:
 .gate-art { background: var(--human); position: relative; overflow: hidden; color: #fff; }
 .gate-art svg { position: absolute; inset: 0; width: 100%; height: 100%; }
 .gate-art p { position: absolute; left: clamp(24px, 4vw, 56px); font-size: clamp(24px, 2.6vw, 38px); font-weight: 650; letter-spacing: -.02em; line-height: 1.2; }
-.gate-form { display: grid; place-items: center; padding: 32px 24px; }
+.gate-form { display: grid; grid-template-rows: 1fr auto; place-items: center; padding: 32px 24px 0; }
 .gate-form form, .gate-form .box { width: min(380px, 100%); }
 .gate-form h1 { font-size: 24px; font-weight: 650; letter-spacing: -.02em; margin: 18px 0 4px; }
 .gate-form .lead { color: var(--ink-2); margin-bottom: 24px; }
@@ -404,7 +411,7 @@ button.geo-tile:hover, button.geo-tile:focus-visible { outline: 2px solid var(--
   .side { position: fixed; z-index: 75; left: 0; width: 250px; transform: translateX(-102%); visibility: hidden; transition: transform .2s, visibility .2s; box-shadow: var(--shadow); }
   .side.open { transform: none; visibility: visible; transition: transform .2s; }
   .menu-btn { display: grid; }
-  .main { padding: 0 16px 40px; }
+  .main { padding: 0 16px; }
   .kpi-groups { grid-template-columns: minmax(0, 1fr); }
   .gate { grid-template-columns: minmax(0, 1fr); grid-template-rows: 190px 1fr; }
   .gate-form { place-items: start center; }
