@@ -3,6 +3,8 @@
 [![Tests](https://github.com/yaojingang/GEOInflow-Lite/actions/workflows/test.yml/badge.svg)](https://github.com/yaojingang/GEOInflow-Lite/actions/workflows/test.yml)
 [![MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
+[作者博客](https://www.laoyao.cn) · [作者 X @yaojingang](https://x.com/yaojingang) · [猎看科技官网](https://www.liekan.com)
+
 GEOInflow Lite 是 [GEOInflow](https://github.com/yaojingang/GEOInflow) 的轻量版，适合个人站长和小型网站自托管。一个 Node.js 进程就能运行，数据保存在本机 SQLite 中，无需另装数据库或 npm 依赖。
 
 在同一张图里，橙色表示真人访问，蓝色表示 AI 抓取。你可以按平台对照抓取次数和引荐访问，查看哪些页面被 AI 读过，哪些页面带来了访客。
