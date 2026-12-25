@@ -10,7 +10,7 @@
     s('rect', { width: 800, height: 1000, fill: '#d9541e' }), s('path', { d: 'M0 420C120 400 160 250 270 250S420 430 520 380 680 180 800 210V500H0Z', fill: '#c44714' }), s('path', { d: 'M0 470C90 450 150 360 240 370S390 480 480 450 640 330 800 350V500H0Z', fill: '#ad3b0d' }),
     s('rect', { y: 500, width: 800, height: 500, fill: '#2456d6' }), s('path', { d: 'M0 500H800V720C690 760 640 640 540 640S400 830 280 820 120 660 0 690Z', fill: '#1c46b4' }), s('path', { d: 'M0 500H800V610C700 640 620 560 520 565S380 690 270 680 110 580 0 590Z', fill: '#163a98' }), s('rect', { y: 497, width: 800, height: 6, fill: '#fff' })),
     h('p', { style: { bottom: 'calc(50% + 22px)' } }, '看见来访的人'), h('p', { style: { top: 'calc(50% + 22px)' } }, '也看见来读的 AI'));
-  const gate = (root, form) => root.replaceChildren(h('div', { class: 'gate' }, art(), h('div', { class: 'gate-form' }, form)));
+  const gate = (root, form) => root.replaceChildren(h('div', { class: 'gate' }, art(), h('div', { class: 'gate-form' }, form, GI.footer())));
   GI.gate = {
     login(root) {
       document.title = '登录 · GEOInflow Lite'; const pw = inp({ type: 'password', autocomplete: 'current-password', required: true, autofocus: true }), b = h('button', { class: 'btn primary' }, '登录');
@@ -25,7 +25,7 @@
   /* —— 站点列表 —— */
   GI.sitesPage = async root => {
     const list = h('div', h('p', { class: 'muted' }, '正在读取…'));
-    root.replaceChildren(h('main', { class: 'main', style: { 'max-width': '1180px' } }, h('header', { class: 'top' }, h('div', { class: 'brand', style: { padding: 0, 'margin-right': 'auto' } }, logo(26), h('span', 'GEOInflow ', h('small', 'Lite'))), h('button', { class: 'btn primary', onclick: () => GI.addSite() }, icon('plus', 14), '添加站点')), h('h1', { style: { 'font-size': '19px', 'font-weight': 650, margin: '8px 0 16px' } }, '全部站点'), list));
+    root.replaceChildren(h('main', { class: 'main', style: { 'max-width': '1180px' } }, h('header', { class: 'top' }, h('div', { class: 'brand', style: { padding: 0, 'margin-right': 'auto' } }, logo(26), h('span', 'GEOInflow ', h('small', 'Lite'))), h('button', { class: 'btn primary', onclick: () => GI.addSite() }, icon('plus', 14), '添加站点')), h('h1', { style: { 'font-size': '19px', 'font-weight': 650, margin: '8px 0 16px' } }, '全部站点'), list, GI.footer()));
     try {
       const d = await GI.api.get('sites/summary'); if (!d.length) return list.replaceChildren(sheet(h('div', { class: 'cell' }, empty('还没有站点', '添加网站后，几分钟内就能看到第一批访问', h('button', { class: 'btn primary', onclick: () => GI.addSite() }, '添加站点')))));
       list.replaceChildren(h('p', { class: 'muted', style: { margin: '-10px 0 16px', 'font-size': '13.5px' } }, '最近 7 天，水线之上是人类访客，之下是 AI 抓取'), sheet(...d.map(x => h('a', { class: 'site-row', href: `#/s/${x.pid}/overview?r=7d&c=1` }, h('div', h('b', { class: 'ell', style: { display: 'block' } }, x.name), h('span', { class: 'faint' }, x.domain)), C.sparkFlow(x.up, x.down), ...[['访客', x.uv, 1], ['浏览量', x.pv], ['AI 抓取', x.ai, 1], ['AI 引荐', x.aiRef]].map(([t, v, keep]) => h('div', { class: 'r ' + (keep ? '' : 'opt') }, h('b', F.n(v)), h('div', { class: 'faint', style: { 'font-size': '12.5px' } }, t))), h('span', { class: 'opt faint' }, icon('right'))))));

@@ -60,6 +60,13 @@
   function siteMenu(btn) {
     pop(btn, h('div', S.sites.map(x => h('a', { class: 'opt', href: url(cur === 'install' ? 'overview' : cur, { site: x.pid, filters: [] }), onclick: closePop }, h('span', h('span', { style: { display: 'block' } }, x.name), h('span', { class: 'faint', style: { 'font-size': '12px' } }, x.domain)), x.pid === S.site.pid ? icon('check') : null)), h('hr'), h('a', { class: 'opt', href: '#/sites', onclick: closePop }, '全部站点'), h('button', { class: 'opt', onclick: () => { closePop(); GI.addSite(); } }, icon('plus'), '添加站点')));
   }
+  GI.footer = () => h('footer', { class: 'app-footer' },
+    h('span', `© ${new Date().getFullYear()} GEOInflow Lite`),
+    h('span', { class: 'row' },
+      h('a', { href: 'https://x.com/yaojingang', target: '_blank', rel: 'noopener noreferrer', 'aria-label': '作者姚金刚（X）' }, '作者姚金刚'),
+      h('span', { 'aria-hidden': 'true' }, '·'),
+      h('a', { href: 'https://www.laoyao.cn', target: '_blank', rel: 'noopener noreferrer' }, '作者博客')));
+
   function shell() {
     side = h('aside', { class: 'side', 'aria-label': '导航' },
       h('a', { class: 'brand', href: S.share ? null : '#/sites' }, logo(24), h('span', 'GEOInflow ', h('small', 'Lite'))),
@@ -71,7 +78,7 @@
       h('div', { class: 'side-foot' }, h('button', { class: 'icon-btn', 'aria-label': '外观', title: '外观', onclick: e => pop(e.currentTarget, h('div', [['auto', '跟随系统'], ['light', '浅色'], ['dark', '深色']].map(([k, n]) => h('button', { class: 'opt', onclick: () => { theme.set(k); closePop(); } }, n, theme.get() === k ? icon('check') : null)))) }, icon('sun')),
         S.share ? h('span', { class: 'faint', style: { 'font-size': '12.5px' } }, '只读分享') : h('button', { class: 'icon-btn', 'aria-label': '退出登录', title: '退出登录', onclick: async () => { await GI.api.post('logout'); S.me = null; location.hash = '#/login'; } }, icon('out'))));
     titleEl = h('h1'); tools = h('div', { class: 'row wrap' }); filterBar = h('div', { class: 'filters', hidden: true }); view = h('div', { class: 'view' });
-    root.replaceChildren(h('div', { class: 'shell' }, side, h('main', { class: 'main' }, h('header', { class: 'top' }, menuBtn = h('button', { class: 'icon-btn menu-btn', 'aria-label': '打开导航', 'aria-expanded': 'false', onclick: () => openNav(!side.classList.contains('open')) }, icon('menu')), titleEl, tools), filterBar, view)));
+    root.replaceChildren(h('div', { class: 'shell' }, side, h('main', { class: 'main' }, h('header', { class: 'top' }, menuBtn = h('button', { class: 'icon-btn menu-btn', 'aria-label': '打开导航', 'aria-expanded': 'false', onclick: () => openNav(!side.classList.contains('open')) }, icon('menu')), titleEl, tools), filterBar, view, GI.footer())));
     clearInterval(liveTimer); const live = () => { if (!document.hidden && S.site && root.contains(liveEl)) GI.api.get('r/live?site=' + S.site.pid).then(d => { liveEl.textContent = d.active || ''; }).catch(() => {}); }; live(); liveTimer = setInterval(live, 20000);
   }
   function openNav(on) { if (side.classList.contains('open') === on) return; side.classList.toggle('open', on); menuBtn.setAttribute('aria-expanded', String(on)); if (on) (side.querySelector('[aria-current]') || side).focus(); else if (side.contains(document.activeElement)) menuBtn.focus(); }
@@ -136,7 +143,7 @@
       clearTimeout(timer); clearInterval(liveTimer); seq++; side = null;
       if (S.sites.length === 1 && seg[0] !== 'sites') { S.site = S.sites[0]; location.replace(url('overview')); return; }
       document.title = '全部站点 · GEOInflow Lite'; GI.sitesPage(root);
-    } catch (e) { if (e.code === 401) return; if (S.share) { S.site = null; document.title = 'GEOInflow Lite'; } root.replaceChildren(h('div', { class: 'main' }, GI.empty(S.share ? '这个分享链接已失效' : '暂时连不上统计服务', e.message, h('button', { class: 'btn', onclick: route }, '重试')))); }
+    } catch (e) { if (e.code === 401) return; if (S.share) { S.site = null; document.title = 'GEOInflow Lite'; } root.replaceChildren(h('div', { class: 'main' }, GI.empty(S.share ? '这个分享链接已失效' : '暂时连不上统计服务', e.message, h('button', { class: 'btn', onclick: route }, '重试')), GI.footer())); }
   }
   GI.refreshSites = async () => { S.sites = await GI.api.get('sites'); if (S.site) S.site = S.sites.find(x => x.pid === S.site.pid) || S.site; if (S.site && side) { const p = side.querySelector('.site-pick'); p.querySelector('b').textContent = S.site.name; p.querySelector('span').textContent = S.site.domain; document.title = `${titleEl.textContent} · ${S.site.name}`; } };
   addEventListener('unhandledrejection', e => { const m = e.reason?.message; if (m && e.reason.code !== 401 && e.reason.code !== undefined) { e.preventDefault(); toast(m, true); } });
