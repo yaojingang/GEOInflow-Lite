@@ -49,6 +49,16 @@ test('网页上报：写入报表，拒绝爬虫、其他域名、请勿跟踪�
   let s = 0; for (let i = 0; i < 160; i++) s = (await a.c.send(view({ i: 'z' + i }))).status; assert.equal(s, 429); // 单个访客的上报上限
 });
 
+test('跨多个来源的浏览：旧标签页阅读时长仍计入原访问', async t => {
+  const a = await serve(t), send = async o => { const r = await a.c.send(o); assert.equal(r.status, 204); assert.equal(r.headers.get('x-gi'), 'ok'); };
+  await send(view({ i: 'old', u: 'https://shop.example/old' }));
+  await send(view({ i: 'ai', u: 'https://shop.example/ai', r: 'https://chatgpt.com/' }));
+  await send(view({ i: 'search', u: 'https://shop.example/search', r: 'https://www.google.com/' }));
+  for (const [i, e] of [['old', 2], ['ai', 3], ['search', 1], ['old', 2]]) await send({ s: 'site1', t: 'g', i, u: 'https://shop.example/' + i, e, c: 50 });
+  const r = await until(async () => { const x = await a.c.ok('r/visits?site=site1&r=today'); return x.rows.length === 3 && x.rows.reduce((n, v) => n + v.eng, 0) === 6 && x; });
+  assert.deepEqual(Object.fromEntries(r.rows.map(x => [x.entry, [x.channel, x.eng]])), { '/old': ['direct', 2], '/ai': ['ai', 3], '/search': ['search', 1] });
+});
+
 test('报表缓存：未变化返回 304，新数据写入后更新', async t => {
   const a = await serve(t), g = e => a.c.raw('/api/r/overview?site=site1&r=today', { headers: e ? { 'if-none-match': e } : {} }), r = await g(), e = r.headers.get('etag'); assert.equal((await g(e)).status, 304); await a.c.send(view()); await until(async () => (await g(e)).status === 200);
 });

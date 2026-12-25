@@ -25,6 +25,33 @@ test('途中从 AI 或搜索再次进入另起一次访问；支付跳回与站�
   const r = rep(a, 'visits', 'r=yesterday').rows; assert.deepEqual(r.map(x => [x.source || '直接访问', x.pv, x.eng]), [['ChatGPT', 4, 0], ['直接访问', 1, 20]]); assert.equal(rep(a, 'overview', 'r=yesterday').kpi.aiRef.v, 1); assert.equal(rep(a, 'overview', 'r=yesterday').kpi.uv.v, 1);
 });
 
+test('从交接恢复的页面句柄也能在改换来源后继续归属原访问', t => {
+  const a = bare(t), ts = Date.now() - 60e3;
+  const v = a.engine.view(a.site, { ...who, ts, path: '/old', cid: 'old', env: env() });
+  const page = v.x.pvs.get('old'), restored = JSON.parse(JSON.stringify(page));
+  Object.defineProperty(restored, 'day', { value: page.day }); v.x.pvs.set('old', restored);
+  a.engine.view(a.site, { ...who, ts: ts + 5e3, path: '/new', cid: 'new', enter: true, env: env('https://chatgpt.com/') });
+  a.engine.engage(a.site, { ...who, ts: ts + 15e3, cid: 'old', eng: 15, scroll: 50 });
+  assert.deepEqual(Object.fromEntries(rep(a, 'visits', 'r=7d').rows.map(x => [x.entry, x.eng])), { '/old': 15, '/new': 0 });
+});
+
+test('重算汇总后仍能按原访问归属旧标签页阅读时长', t => {
+  const a = bare(t), ts = Date.now() - 60e3, d = dayKey(ts, a.site.tz);
+  for (const [i, ref] of ['', 'https://chatgpt.com/', 'https://www.google.com/'].entries()) {
+    a.engine.view(a.site, { ...who, ts: ts + i * 5e3, path: '/p' + i, cid: 'c' + i, enter: true, env: env(ref) });
+  }
+  const engage = (i, e, dt) => a.engine.engage(a.site, { ...who, ts: ts + dt * 1000, cid: 'c' + i, eng: e, scroll: 50 });
+  engage(0, 10, 15);
+  a.engine.rebuild(a.site, d, dayKey(Date.now(), a.site.tz));
+  engage(0, 25, 30);
+  engage(1, 15, 30);
+  engage(2, 20, 30);
+  const r = rep(a, 'visits', 'r=7d');
+  assert.deepEqual(Object.fromEntries(r.rows.map(x => [x.entry, x.eng])), { '/p0': 25, '/p1': 15, '/p2': 20 });
+  const total = rep(a, 'overview', 'r=7d').kpi;
+  assert.equal(total.visits.v, 3); assert.equal(total.pv.v, 3); assert.equal(total.eng.v, 20);
+});
+
 test('跨零点的访问不拆分，计入开始那天', t => {
   const a = bare(t), d = Y(a), v = (ts, p) => a.engine.view(a.site, { ...who, ts, path: p, env: env() }), z = dayStart(d, a.site.tz); v(z - 5 * M, '/'); v(z + 5 * M, '/b');
   assert.equal(rep(a, 'visits', 'r=30d').rows.length, 1); const k = rep(a, 'overview', 'r=yesterday').kpi; assert.equal(k.visits.v, 0); assert.equal(k.pv.v, 1);
