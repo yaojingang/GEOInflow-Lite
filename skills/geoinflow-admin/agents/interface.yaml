@@ -1,0 +1,20 @@
+interface:
+  display_name: GEOInflow Lite 统计管理
+  short_description: 查询官网访客与 AI 爬虫数据，管理设置，验证热发布和回滚
+  default_prompt: 使用 $geoinflow-admin 检查目标站点和统计区间，执行已授权操作并核验结果。
+compatibility:
+  canonical_format: "agent-skills"
+  adapter_targets:
+    - "openai"
+  activation:
+    mode: "manual"
+    paths: []
+  execution:
+    context: "inline"
+    shell: "bash"
+  trust:
+    source_tier: "local"
+    remote_inline_execution: "forbid"
+    remote_metadata_policy: "allow-metadata-only"
+  degradation:
+    openai: "metadata-adapter"

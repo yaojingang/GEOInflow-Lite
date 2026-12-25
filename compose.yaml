@@ -1,0 +1,20 @@
+services:
+  geoinflow:
+    build: .
+    image: geoinflow-lite:1.1.1
+    restart: unless-stopped
+    init: true
+    ports:
+      - "127.0.0.1:8931:8931"   # 只监听本机，对外由 Nginx 或 Caddy 提供 HTTPS
+    volumes:
+      - geoinflow-data:/data   # 改用本机目录时，先执行 chown -R 1000 该目录
+      # 需要读取本机网站日志时取消注释，然后在「数据接入」页填写容器内的路径，例如 /logs/access.log
+      # - /var/log/nginx:/logs:ro
+    # 日志文件属于其他用户组时，填写该组的编号（用 stat -c %g 日志路径 查看）
+    # group_add: ["4"]
+    mem_limit: 512m
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: ["no-new-privileges:true"]
+volumes:
+  geoinflow-data:

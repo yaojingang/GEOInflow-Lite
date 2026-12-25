@@ -1,0 +1,29 @@
+# systemd 服务；install.sh 会自动写入，也可以手动复制到 /etc/systemd/system/
+[Unit]
+Description=GEOInflow Lite
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=geoinflow
+WorkingDirectory=/opt/geoinflow-lite
+ExecStart=__NODE__ geoinflow.mjs start
+Environment=GI_DATA=/var/lib/geoinflow GI_HOST=127.0.0.1 GI_PORT=8931
+Environment="NODE_OPTIONS=--max-old-space-size=256 --max-semi-space-size=4"
+Restart=always
+RestartSec=3
+TimeoutStopSec=30
+# 读取网站日志所需的用户组：Debian / Ubuntu 是 adm，宝塔与 CentOS 通常是 root 或 www
+SupplementaryGroups=__GROUPS__
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/geoinflow
+ProtectHome=read-only
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+StateDirectory=geoinflow
+StateDirectoryMode=0700
+
+[Install]
+WantedBy=multi-user.target

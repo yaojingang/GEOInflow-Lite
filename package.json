@@ -1,0 +1,19 @@
+{
+  "name": "geoinflow-lite",
+  "version": "1.1.1",
+  "description": "同时看清真人访客与 AI 流量的轻量统计系统",
+  "type": "module",
+  "private": true,
+  "repository": { "type": "git", "url": "git+https://github.com/yaojingang/GEOInflow-Lite.git" },
+  "bugs": { "url": "https://github.com/yaojingang/GEOInflow-Lite/issues" },
+  "license": "MIT",
+  "engines": { "node": ">=22.16" },
+  "bin": { "geoinflow": "geoinflow.mjs" },
+  "scripts": {
+    "start": "node geoinflow.mjs start",
+    "demo": "node geoinflow.mjs demo",
+    "test": "node --test test/*.test.mjs",
+    "bench": "node scripts/bench.mjs",
+    "prototype": "node scripts/prototype.mjs"
+  }
+}
