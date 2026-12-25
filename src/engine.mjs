@@ -110,9 +110,13 @@ export class Engine {
   view(site, { ts, vid, ip, ua, path, title, cid, env, enter }) {
     const p = normPath(path, site.opt.keepQuery); if (this.excluded(site, p)) return null;
     this.day(site, dayKey(ts, site.tz)); const who = this.visitorOf(site, ts, { vid, ip, ua });
-    let v = this.live(site, who.u, ts), old = null, e = null; if (v && enter && this.rejoin(v, e = env())) { old = v; v = null; } if (!v) v = this.open(site, ts, who, p, e ? () => e : env); if (old) { v.x.pvs = old.x.pvs; v.x.prev = old; old.x.prev = null; } ts = Math.max(ts, v.ts);
+    let v = this.live(site, who.u, ts), old = null, e = null; if (v && enter && this.rejoin(v, e = env())) { old = v; v = null; } if (!v) v = this.open(site, ts, who, p, e ? () => e : env); if (old) {
+      v.x.pvs = old.x.pvs;
+      // 交接恢复的页面句柄没有 owner；下一次进入新来源时也要保留它的访问归属。
+      for (const page of v.x.pvs.values()) if (page.v === old.id && !page.owner) Object.defineProperty(page, 'owner', { value: old, writable: true });
+    } ts = Math.max(ts, v.ts);
     const { dh, day, rec } = this.touch(site, v, ts), pid = this.pathId(rec, p);
-    const x = { site: site.id, ts, id: ++this.seq, v: v.id, u: v.u, path: pid, eng: 0, scroll: 0 }; Object.defineProperty(x, 'day', { value: day, enumerable: false });
+    const x = { site: site.id, ts, id: ++this.seq, v: v.id, u: v.u, path: pid, eng: 0, scroll: 0 }; Object.defineProperties(x, { day: { value: day }, owner: { value: v, writable: true } }); // 随页面句柄保留所属访问，不把访问对象写入明细或交接数据
     if (v.x.pvs.size > 200) v.x.pvs.delete(v.x.pvs.keys().next().value); v.x.pvs.set(cid || x.id, x); this.dirtyP.add(x);
     v.pv++; v.last = Math.max(v.last, ts); v.exit = pid; this.dirtyV.add(v);
     this.add('h_human', [site.id, dh], { pv: 1 }); this.add('d_page', [site.id, day, pid], { pv: 1, uv: rec.set.add(2, pid, v.u) ? 1 : 0 });
@@ -133,9 +137,9 @@ export class Engine {
   }
   /** 阅读时长与滚动深度：客户端发送累计值，这里只加差额 */
   engage(site, { ts, vid, ip, ua, cid, eng, scroll }) {
-    const who = this.visitorOf(site, ts, { vid, ip, ua }), cur = this.active.get(site.id + ':' + who.u), x = cur?.x.pvs.get(cid); if (!x) return; const v = x.v === cur.id ? cur : cur.x.prev?.id === x.v ? cur.x.prev : null;
+    const who = this.visitorOf(site, ts, { vid, ip, ua }), cur = this.active.get(site.id + ':' + who.u), x = cur?.x.pvs.get(cid); if (!x) return; const v = x.v === cur.id ? cur : x.owner; if (!v) return;
     const max = Math.min(7200, Math.ceil((ts - x.ts) / 1000) + 5), e = Math.min(max, Math.max(0, Math.round(eng) || 0)), sc = Math.min(100, Math.max(0, Math.round(scroll) || 0)), de = Math.max(0, e - x.eng), ds = Math.max(0, sc - x.scroll); if (!de && !ds) return;
-    this.add('d_page', [site.id, x.day, x.path], { eng: de, scroll: ds, scrolln: !x.scroll && sc ? 1 : 0 }); x.eng += de; x.scroll += ds; this.dirtyP.add(x); if (v) { v.eng += de; v.last = Math.max(v.last, ts); this.dirtyV.add(v); }
+    this.add('d_page', [site.id, x.day, x.path], { eng: de, scroll: ds, scrolln: !x.scroll && sc ? 1 : 0 }); x.eng += de; x.scroll += ds; this.dirtyP.add(x); v.eng += de; v.last = Math.max(v.last, ts); this.dirtyV.add(v);
     this.ring(site.id, { ts, kind: 'ping', u: v.u });
   }
   goal(site, v, g) { const first = !v.x.goals.has(g.id); v.x.goals.add(g.id); v.conv = 1; this.add('d_goal', [site.id, v.x.day, g.id], { hits: 1, visits: first ? 1 : 0 }); }
@@ -260,7 +264,7 @@ export class Engine {
     const s = this.store, v = { ...r }, day = dayKey(v.ts, site.tz);
     Object.defineProperty(v, 'x', { value: { day, dh: hourKey(v.ts, site.tz), pvs: new Map(), goals: new Set(), s: { visits: 1, bounces: v.pv <= 1 && !v.ev ? 1 : 0, eng: v.eng, conv: v.conv, pv: v.pv, exit: v.exit }, who: `${this.place(v)} · ${s.str(v.br)}`, note: s.str(v.src >> 3) || '直接访问', known: site.opt.persist, fr: 1 }, enumerable: false });
     if (v.conv) { const to = v.last + 1; for (const p of s.all(`SELECT path FROM ${s.src('pv', v.ts, to)} WHERE site=? AND ts>=? AND ts<? AND v=?`, site.id, v.ts, to, v.id)) for (const g of site.goals) if (g.re?.test(s.str(p.path))) v.x.goals.add(g.id); for (const p of s.all(`SELECT name FROM ${s.src('ev', v.ts, to)} WHERE site=? AND ts>=? AND ts<? AND v=?`, site.id, v.ts, to, v.id)) for (const g of site.goals) if (g.type === 'event' && g.match === s.str(p.name)) v.x.goals.add(g.id); }
-    const k = site.id + ':' + v.u, o = this.active.get(k); if (!o || o.last < v.last) this.active.set(k, v);
+    const k = site.id + ':' + v.u, o = this.active.get(k); if (!o || o.last < v.last) this.active.set(k, v); return v;
   }
 
   /* —— 用明细重算汇总：崩溃恢复、修改目标后使用；测试用它校验增量结果 —— */
@@ -273,8 +277,14 @@ export class Engine {
   }
   /** 从明细重新载入进行中的访问，保留页面句柄以便继续接收阅读时长 */
   reload(site) {
-    const old = new Map(), s = this.store, now = Date.now(); for (const [k, v] of this.active) if (v.site === site.id) { old.set(v.id, v.x.pvs); this.active.delete(k); }
-    for (const r of s.all(`SELECT * FROM ${s.src('visit', now - 864e5, now + 1)} WHERE site=? AND ts>=? AND last>=?`, site.id, now - 864e5, now - KEEP)) { this.revive(site, r); const v = this.active.get(site.id + ':' + r.u); if (v?.id === r.id && old.has(r.id)) v.x.pvs = old.get(r.id); }
+    const old = new Map(), s = this.store, now = Date.now(); for (const [k, v] of this.active) if (v.site === site.id) { old.set(k, v); this.active.delete(k); }
+    const restored = new Map();
+    for (const r of s.all(`SELECT * FROM ${s.src('visit', now - 864e5, now + 1)} WHERE site=? AND ts>=? AND last>=?`, site.id, now - 864e5, now - KEEP)) restored.set(r.id, this.revive(site, r));
+    for (const [key, before] of old) {
+      const v = restored.get(before.id) || this.active.get(key); if (!v) continue;
+      this.active.set(key, v); v.x.pvs = before.x.pvs;
+      for (const page of v.x.pvs.values()) Object.defineProperty(page, 'owner', { value: restored.get(page.v), writable: true });
+    }
   }
   /** 目标变更：最近两天立即重算，更早的日期逐日让出主线程 */
   async rebuildHot(site) {
