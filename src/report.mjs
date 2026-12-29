@@ -268,16 +268,8 @@ export class Report {
     return [...new Set([...crawl.keys(), ...ref.keys()])].map(id => ({ id, name: platName(id, this.cat), crawl: crawl.get(id) || 0, ref: ref.get(id)?.visits || 0, r: ref.get(id) }));
   }
 
-  /* —— 各页面 —— */
-  overview() {
-    const { R, P } = this, h = this.human(R), p = this.human(P), b = this.bots(R), pb = this.bots(P), S = (rows, X, k) => this.fill(rows, X, k, r => r[k]), kv = (v, q) => ({ v, p: this.cmpH ? q : null }), kb = (v, q) => ({ v, p: this.cmpB ? q : null });
-    const A = X => sum(X.ai.map(x => x.hits)), G = (B, X, g) => this.fill(B.rows.filter(r => B.group(r.bot) === g), X, 'hits', r => r.hits), pf = this.F.some(f => f.dim === 'page' && f.op !== 'not');
-    let ai = A(b), aiP = A(pb), aiS = G(b, R, 'ai'), aiSP = G(pb, P, 'ai');
-    if (pf) {
-      const paths = this.F.filter(f => f.dim === 'page' && f.op !== 'not').flatMap(f => this.ids(f));
-      const x = this.aiForPages(R, paths), y = this.aiForPages(P, paths);
-      aiS = this.fill(x, R); aiSP = this.fill(y, P); ai = sum(x.map(r => r.v)); aiP = sum(y.map(r => r.v));
-    }
+  comparisonMasks() {
+    const { P } = this;
     // 汇总需覆盖整个上期。按日趋势可单独比较已采集的日期，保留可用日期里的真实零值。
     const comparable = (complete, first, filtered = false) => {
       if (complete) return values => values;
@@ -292,6 +284,20 @@ export class Report {
       return from < end ? values => values.map((v, i) => i >= from && i < end ? v : null) : null;
     };
     const H = comparable(this.cmpH, this.firstH, this.F.length > 0), B = comparable(this.cmpB, this.firstB);
+    return { H, B };
+  }
+
+  /* —— 各页面 —— */
+  overview() {
+    const { R, P } = this, h = this.human(R), p = this.human(P), b = this.bots(R), pb = this.bots(P), S = (rows, X, k) => this.fill(rows, X, k, r => r[k]), kv = (v, q) => ({ v, p: this.cmpH ? q : null }), kb = (v, q) => ({ v, p: this.cmpB ? q : null });
+    const A = X => sum(X.ai.map(x => x.hits)), G = (B, X, g) => this.fill(B.rows.filter(r => B.group(r.bot) === g), X, 'hits', r => r.hits), pf = this.F.some(f => f.dim === 'page' && f.op !== 'not');
+    let ai = A(b), aiP = A(pb), aiS = G(b, R, 'ai'), aiSP = G(pb, P, 'ai');
+    if (pf) {
+      const paths = this.F.filter(f => f.dim === 'page' && f.op !== 'not').flatMap(f => this.ids(f));
+      const x = this.aiForPages(R, paths), y = this.aiForPages(P, paths);
+      aiS = this.fill(x, R); aiSP = this.fill(y, P); ai = sum(x.map(r => r.v)); aiP = sum(y.map(r => r.v));
+    }
+    const { H, B } = this.comparisonMasks();
     const prev = !H && !B ? null : {
       uv: H?.(S(p.rows, P, 'uv')) ?? null, pv: H?.(S(p.pvRows, P, 'pv')) ?? null,
       visits: H?.(S(p.rows, P, 'visits')) ?? null, aiRef: H?.(S(p.rows, P, 'aiv')) ?? null,
@@ -521,11 +527,18 @@ export class Report {
       };
       result.today = dayMetrics(today);
       if (this.wantCmp) {
-        const human = this.okH ? this.human(this.P).tot : null;
+        const { P } = this, { H, B } = this.comparisonMasks();
+        const p = H && this.human(P), pb = B && this.bots(P);
+        const human = this.okH ? p.tot : null;
         result.prev = {
           uv: human?.uv ?? null, pv: human?.pv ?? null, aiRef: human?.aiv ?? null,
-          ai: this.okB ? sum(this.bots(this.P).ai.map(x => x.hits)) : null,
+          ai: this.okB ? sum(pb.ai.map(x => x.hits)) : null,
           today: dayMetrics(today.prev())
+        };
+        if (R.days === 7) result.trend = {
+          full: R.full,
+          uvPrev: H?.(this.fill(p.rows, P, 0, r => r.uv)) ?? null,
+          aiPrev: B?.(this.fill(pb.rows.filter(r => this.ai.has(r.bot)), P, 0, r => r.hits)) ?? null
         };
       }
     }

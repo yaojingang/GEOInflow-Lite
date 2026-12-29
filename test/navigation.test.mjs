@@ -78,7 +78,7 @@ async function homeList() {
   Object.assign(GI, { C: { sparkFlow: () => null }, F, metricChange });
   vm.runInNewContext(fs.readFileSync(new URL('../public/js/pages/system.js', import.meta.url), 'utf8'), env);
   const sites = Array.from({ length: 11 }, (_, i) => ({
-    pid: 's' + i, name: '站点' + i, today: { uv: i, pv: 15, ai: 6, aiRef: 0 }, uv: 20 + i, pv: 40, ai: 30, aiRef: 2,
+    pid: 's' + i, name: '站点' + i, up: Array(6).fill(i), down: Array(6).fill(0), today: { uv: i, pv: 15, ai: 6, aiRef: 0 }, uv: 20 + i, pv: 40, ai: 30, aiRef: 2,
     prev: { uv: 60 - i, pv: 70, ai: 24, aiRef: 0, today: { uv: 11 - i, pv: 12, ai: null, aiRef: 3 } }
   }));
   const writes = [];
@@ -144,6 +144,31 @@ test('趋势图按悬停点比较同期，区分缺失、零值与未到来的�
     state.c = false;
     assert.equal(text(hover(C.inflow({ labels, up, down }), 44)), '早访客20AI 抓取3');
   }
+});
+
+test('首页迷你图逐日对比七天前同期，不受详情页的时间范围与对比开关影响', () => {
+  const { C, state, body } = metricsUI(dashboard().GI, true);
+  Object.assign(state, { r: 'today', c: false });
+  const plain = C.sparkFlow([1, 2], [2, 1], 64);
+  assert.equal(plain.querySelector('svg').props.height, 64);
+  assert.equal(plain.querySelector('.hit'), null);
+  const full = ['周一', '周二', '周三', '周四', '周五', '周六', '周日（进行中）'];
+  const chart = C.sparkFlow([3, 2, 1, 2, 3, 0, 6], [1, 3, 0, 0, 1, 0, 2], 44, {
+    full, uvPrev: [null, 2, 2, 2, 3, 0, 4], aiPrev: [0, 2, 2, 2, 3, 0, 4]
+  });
+  const hit = chart.querySelector('.hit'), text = el => typeof el === 'string' ? el : el.children.map(text).join('');
+  const hover = i => {
+    hit.pointermove({ clientX: 2 + i * 646 / 6 });
+    const tip = body.querySelector('.tip');
+    assert.equal(text(tip.querySelector('h5')), full[i]);
+    return tip.querySelector('.tip-trend').children.map(text);
+  };
+  assert.deepEqual(hover(0).slice(4), ['独立访客', '3', '–', '–', 'AI 抓取', '1', '0', '新增']);
+  assert.deepEqual(hover(5).slice(4), ['独立访客', '0', '0', '0%', 'AI 抓取', '0', '0', '0%']);
+  assert.deepEqual(hover(6).slice(1), ['当天', '7 天前同期', '涨跌', '独立访客', '6', '4', '50%', 'AI 抓取', '2', '4', '50%']);
+  assert.equal(text(body.querySelector('.good')), '50%');
+  assert.equal(text(body.querySelector('.bad')), '50%');
+  hit.pointerleave();
 });
 
 test('首页每页十个站点，排序 ID 连续，跨页移动后保存全部站点', async () => {

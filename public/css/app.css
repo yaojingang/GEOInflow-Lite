@@ -410,6 +410,7 @@ tr.row-detail > td { padding: 0; background: var(--sunken); white-space: normal;
 .site-rank { font-size: 13px; }
 .site-row:focus-visible { outline-offset: -3px; }
 .site-row .ell { display: block; }
+.site-row .hit { cursor: pointer; }
 .site-row b { font-weight: 600; }
 .site-row .site-metrics { font-size: 15px; }
 .site-grip { flex: none; height: 36px; margin-right: 4px; cursor: grab; color: var(--ink-3); touch-action: none; user-select: none; -webkit-touch-callout: none; }

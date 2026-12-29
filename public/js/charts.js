@@ -48,7 +48,7 @@
   }
   const dashed = (svg, data, x, y, color) => { for (const r of runs(data, x, y)) if (r.length > 1) svg.append(s('path', { d: curve(r), fill: 'none', stroke: color, 'stroke-width': 1.5, 'stroke-dasharray': '3 4', opacity: 0.6 })); };
   /* 十字线：按 x 吸附最近数据点 */
-  function cross(svg, { n, x, w, h: H, left, title, rows, dots }) {
+  function cross(svg, { n, x, w, h: H, left, title, rows, dots, headings }) {
     const g = s('g', { visibility: 'hidden' }), line = s('line', { y1: 0, y2: H, stroke: 'var(--ink-3)' }); g.append(line);
     const hit = s('rect', { class: 'hit', x: left, y: 0, width: Math.max(0, w - left), height: H });
     const move = e => {
@@ -56,15 +56,15 @@
       let i = 0, best = 1e9; for (let k = 0; k < n; k++) { const d = Math.abs(x(k) - px); if (d < best) { best = d; i = k; } }
       line.setAttribute('x1', x(i)); line.setAttribute('x2', x(i));
       g.replaceChildren(line, ...(dots ? dots(i) : []).filter(d => d && d.y != null).map(d => s('circle', { cx: x(i), cy: d.y, r: 4.5, fill: d.color, stroke: 'var(--surface)', 'stroke-width': 2 })));
-      g.setAttribute('visibility', 'visible'); tip.show(e, title(i), rows(i));
+      g.setAttribute('visibility', 'visible'); tip.show(e, title(i), rows(i), headings);
     };
     hit.addEventListener('pointermove', move); hit.addEventListener('pointerdown', move);
     hit.addEventListener('pointerleave', () => { g.setAttribute('visibility', 'hidden'); tip.hide(); });
     svg.append(g, hit);
   }
 
-  function trendRows(series, i, fmt) {
-    const compare = GI.state.c && ['today', '7d', '30d'].includes(GI.state.r) && series.some(a => 'prev' in a);
+  function trendRows(series, i, fmt, alwaysCompare = false) {
+    const compare = alwaysCompare || (GI.state.c && ['today', '7d', '30d'].includes(GI.state.r) && series.some(a => 'prev' in a));
     return series.flatMap(a => {
       const value = a.data[i], before = a.prev?.[i], row = { name: a.name, color: a.color, value: fmt(value) };
       if (compare) return { ...row, previous: fmt(before), change: metricChange(value, before) };
@@ -165,9 +165,20 @@
 
   /* ⑧ 迷你趋势：单线，或上下对流 */
   C.spark = (data, color = 'var(--human)', height = 34) => mount(height, (svg, w) => { const m = Math.max(1, ...data), x = i => i * (w - 4) / Math.max(1, data.length - 1) + 2, y = v => height - 3 - v / m * (height - 6); area(svg, data, x, y, height, color, { width: 1.5 }); }, '迷你趋势');
-  C.sparkFlow = (up, down, height = 44) => mount(height, (svg, w) => {
+  C.sparkFlow = (up, down, height = 44, trend) => mount(height, (svg, w) => {
     const mu = Math.max(1, ...up), md = Math.max(1, ...down), mid = height / 2, x = i => i * (w - 4) / Math.max(1, up.length - 1) + 2;
-    area(svg, up, x, v => mid - 1 - v / mu * (mid - 3), mid - 1, 'var(--human)', { width: 1.5, wash: 0.2 }); area(svg, down, x, v => mid + 1 + v / md * (mid - 3), mid + 1, 'var(--ai)', { width: 1.5, wash: 0.2 });
+    const yu = v => mid - 1 - v / mu * (mid - 3), yd = v => mid + 1 + v / md * (mid - 3);
+    const style = { width: 1.5, wash: 0.2, part: partOf(trend?.full) };
+    area(svg, up, x, yu, mid - 1, 'var(--human)', style);
+    area(svg, down, x, yd, mid + 1, 'var(--ai)', style);
+    if (!trend) return;
+    const series = [
+      { name: '独立访客', color: 'var(--human)', data: up, prev: trend.uvPrev },
+      { name: 'AI 抓取', color: 'var(--ai)', data: down, prev: trend.aiPrev }
+    ];
+    cross(svg, { n: up.length, x, w, h: height, left: 0, title: i => trend.full[i],
+      headings: ['当天', '7 天前同期'], rows: i => trendRows(series, i, F.int, true),
+      dots: i => [{ y: yu(up[i]), color: series[0].color }, { y: yd(down[i]), color: series[1].color }] });
   }, '人类与 AI 流量迷你趋势');
 
   /* ⑨ 象限散点：每个点是一个页面，横轴人类浏览、纵轴 AI 抓取，对数刻度 */

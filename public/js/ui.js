@@ -113,19 +113,19 @@ window.GI = window.GI || {};
   /* —— 提示框 —— */
   let tipEl;
   const previousLabel = () => GI.state?.r === 'today' ? '昨日同期' : '上期同期';
-  function comparisonTip(rows) {
+  function comparisonTip(rows, [current, previous] = ['本期', previousLabel()]) {
     const wide = rows.some(r => r.value.length > 6 || r.previous.length > 6);
     return h('section', { class: 'tip-trend num' + (wide ? ' wide' : '') },
-      h('span'), h('span', '本期'), h('span', previousLabel()), h('span', '涨跌'),
+      h('span'), h('span', current), h('span', previous), h('span', '涨跌'),
       rows.map(r => [
         h('span', { class: 'key' }, h('i', { style: { background: r.color } }), r.name),
         h('b', r.value), h('span', r.previous), r.change || h('span', '–')
       ]));
   }
   const tip = {
-    show(e, title, rows = []) {
+    show(e, title, rows = [], headings) {
       if (!tipEl) document.body.append(tipEl = h('div', { class: 'tip', role: 'status' }));
-      fill(tipEl, title && h('h5', title), rows[0]?.previous != null ? comparisonTip(rows) :
+      fill(tipEl, title && h('h5', title), rows[0]?.previous != null ? comparisonTip(rows, headings) :
         rows.map(r => h('div', r.color ? h('i', { style: { background: r.color } }) : null, r.name ? h('span', r.name) : null, r.value != null ? h('b', r.value) : null)));
       tipEl.classList.add('on');
       const b = tipEl.getBoundingClientRect(), x = e.clientX ?? 0, y = e.clientY ?? 0;
@@ -183,7 +183,7 @@ window.GI = window.GI || {};
     closePop(); if (!layers.length) lock(true); document.body.append(scrim); layers.push(close); (box.querySelector('form input') || box).focus();
     return { close, box };
   }
-  const closeLayers = () => { while (layers.length) layers.at(-1)(); };
+  const closeLayers = () => { tip.hide(); while (layers.length) layers.at(-1)(); };
   /** 宽屏弹窗用来查看详情，窄弹窗用来填表与确认，都在当前页面居中 */
   const dialog = (title, body, o) => layer('dialog', title, body, o);
   const modal = (title, body, o) => layer('modal', title, body, o);

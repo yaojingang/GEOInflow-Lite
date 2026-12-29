@@ -8,6 +8,7 @@
   const PAGES = [['/', '青禾照明 | 商业与家居照明'], ['/products/track-light', '磁吸轨道灯系列'], ['/guide/color-temperature', '色温怎么选：2700K 到 6500K 的区别'], ['/products/downlight', '防眩筒灯系列'], ['/guide/living-room', '客厅无主灯设计指南'], ['/cases/coffee-shop', '案例：社区咖啡馆照明改造'], ['/guide/cri', '显色指数 Ra 与 R9 是什么'], ['/contact', '联系我们'], ['/guide/dimming', '调光方式对比：0-10V、DALI 与可控硅'], ['/about', '关于青禾'], ['/products/linear', '线性灯系列'], ['/faq', '常见问题'], ['/guide/kitchen', '厨房照明的照度标准'], ['/news/2026-expo', '2026 光亚展参展信息'], ['/cases/gallery', '案例：小型美术馆轨道照明']];
   const BOTS = [[1, 'GPTBot', 'OpenAI', 'training', 1], [2, 'ClaudeBot', 'Anthropic', 'training', 1], [3, 'Bytespider', '字节跳动', 'mixed', 1], [4, 'OAI-SearchBot', 'OpenAI', 'search', 1], [5, 'ChatGPT-User', 'OpenAI', 'user', 1], [6, 'PerplexityBot', 'Perplexity', 'search', 1], [7, 'Amazonbot', 'Amazon', 'training', 1], [8, 'meta-externalagent', 'Meta', 'training', 1], [9, 'Kimi-User', '月之暗面', 'user', 1], [10, 'Claude-User', 'Anthropic', 'user', 1], [11, 'Google-Agent', 'Google', 'agent', 1], [12, 'Baiduspider', '百度', 'seo_search', 0], [13, 'Googlebot', 'Google', 'seo_search', 0], [14, 'bingbot', '微软', 'seo_search', 0]];
   const n = 7, labels = ['12/17', '12/18', '12/19', '12/20', '12/21', '12/22', '12/23'], full = ['12月17日 周四', '12月18日 周五', '12月19日 周六', '12月20日 周日', '12月21日 周一', '12月22日 周二', '12月23日 周三'];
+  const trendDates = [...full.slice(0, -1), full.at(-1) + '（进行中）'];
   const ser = (b, v) => labels.map((_, i) => Math.round(b * (1 + (i % 7 === 2 || i % 7 === 3 ? -0.24 : 0.05) + (rnd() - 0.5) * v))), sum = a => a.reduce((x, y) => x + y, 0);
   const uv = ser(486, .2), pv = uv.map(v => Math.round(v * 2.7)), visits = uv.map(v => Math.round(v * 1.18)), ai = ser(1240, .5), search = ser(420, .3), other = ser(180, .5), aiRef = ser(64, .4), prev = { uv: ser(440, .2), pv: ser(1190, .2), visits: ser(520, .2), ai: ser(920, .5), aiRef: ser(46, .4) };
   const kv = (v, p) => ({ v, p }), heat = (b, f) => Array.from({ length: 7 }, (_, d) => Array.from({ length: 24 }, (_, i) => Math.round(b * f(i, d) * (0.7 + rnd() * .6))));
@@ -55,11 +56,13 @@
   const A = {
     me: () => ({ user: 'admin', role: 'admin', version: '1.1.2' }), sites: () => [site, site2], login: () => ({}), logout: () => ({}),
     'sites/summary': () => [
-      { ...site, uv: sum(uv), pv: sum(pv), ai: sum(ai), aiRef: sum(aiRef), up: uv, down: ai,
+      { ...site, uv: sum(uv), pv: sum(pv), ai: sum(ai), aiRef: sum(aiRef), up: uv.slice(0, -1), down: ai.slice(0, -1),
+        trend: { full: trendDates, uvPrev: prev.uv, aiPrev: prev.ai },
         today: { uv: uv.at(-1), pv: pv.at(-1), ai: ai.at(-1), aiRef: aiRef.at(-1) },
         prev: { uv: sum(prev.uv), pv: sum(prev.pv), ai: sum(prev.ai), aiRef: sum(prev.aiRef),
           today: { uv: uv.at(-2), pv: pv.at(-2), ai: ai.at(-2), aiRef: aiRef.at(-2) } } },
-      { ...site2, uv: 812, pv: 1730, ai: 2210, aiRef: 38, up: ser(110, .4), down: ser(300, .6),
+      { ...site2, uv: 812, pv: 1730, ai: 2210, aiRef: 38, up: ser(110, .4).slice(0, -1), down: ser(300, .6).slice(0, -1),
+        trend: { full: trendDates, uvPrev: ser(100, .4), aiPrev: null },
         today: { uv: 96, pv: 212, ai: 308, aiRef: 5 },
         prev: { uv: 752, pv: 1826, ai: 2080, aiRef: 33, today: { uv: 118, pv: 256, ai: 265, aiRef: 0 } } }
     ],

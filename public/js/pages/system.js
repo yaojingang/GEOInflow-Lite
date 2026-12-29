@@ -57,7 +57,7 @@
       h('a', { class: 'site-row site-columns', href: `#/s/${x.pid}/overview?r=${GI.OVERVIEW_RANGE}&c=1` },
         h('span', { class: 'site-rank num faint', title: '排序 ID' }),
         h('div', { class: 'site-name' }, h('b', { class: 'ell' }, x.name), h('span', { class: 'ell faint', title: x.domain }, x.domain)),
-        C.sparkFlow(x.up, x.down),
+        C.sparkFlow([...x.up, x.today.uv], [...x.down, x.today.ai], 44, x.trend),
         numbers(x),
         h('span', { class: 'opt faint' }, icon('right'))),
       sites.length > 1 ? h('button', {

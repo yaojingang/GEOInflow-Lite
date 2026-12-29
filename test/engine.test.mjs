@@ -30,7 +30,7 @@ test('跨零点的访问不拆分，计入开始那天', t => {
   assert.equal(rep(a, 'visits', 'r=30d').rows.length, 1); const k = rep(a, 'overview', 'r=yesterday').kpi; assert.equal(k.visits.v, 0); assert.equal(k.pv.v, 1);
 });
 
-test('站点汇总按站点时区分别统计今日和近 7 天，趋势略去未结束的今天', t => {
+test('站点汇总按站点时区统计今日，保留六个完整日供首页拼接', t => {
   const a = bare(t, { opt: { persist: true } }), { site, engine, store, catalog } = a;
   const midnight = dayStart(Y(a), site.tz), now = midnight + 4 * H;
   const report = (r, at = now) => new Report(store, catalog, site, new URLSearchParams({ r }), at);
@@ -73,6 +73,34 @@ test('站点上期值与概览一致，按同期钟点截断，访客与爬虫�
     for (const key of ['uv', 'pv', 'ai', 'aiRef']) assert.equal(values[key], kpi[key].p);
   }
   assert.equal(report('r=7d&c=0').summary().prev, undefined);
+});
+
+test('首页趋势与详情页七天逐点一致，末日比较七天前的同一时刻', t => {
+  const { store, engine, catalog, site } = bare(t, { tz: 'Asia/Kathmandu', opt: { persist: true } });
+  const now = dayStart(20260106, site.tz) + 12.5 * H, stop = now - 7 * 24 * H;
+  const view = (ts, vid) => engine.view(site, { ...who, vid, ts, path: '/', env: env() });
+  const hit = ts => engine.hit(site, { ts, ip: who.ip, ua: UA.gpt, bot: catalog.match(UA.gpt), path: '/', status: 200 });
+  view(stop - 6 * 24 * H, 'first');
+  view(stop - 13 * H, 'late-evening');
+  hit(stop - 13 * H);
+  for (const ts of [stop - 1, stop, stop + H, now - 1, now]) {
+    view(ts, String(ts));
+    hit(ts);
+  }
+  engine.flush();
+  const report = name => new Report(store, catalog, site, new URLSearchParams('r=7d&c=1'), now, name);
+  const s = report('summary').summary(), d = report('overview').overview().series;
+  assert.deepEqual(s.trend.full, d.full);
+  assert.match(s.trend.full.at(-1), /1月6日.*进行中/);
+  assert.deepEqual([...s.up, s.today.uv], d.uv);
+  assert.deepEqual([...s.down, s.today.ai], d.ai);
+  assert.deepEqual(s.trend.uvPrev, [1, 0, 0, 0, 0, 1, 1]);
+  assert.deepEqual(s.trend.aiPrev, [null, null, null, null, null, 1, 1]);
+  assert.deepEqual(s.trend.uvPrev, d.prev.uv);
+  assert.deepEqual(s.trend.aiPrev, d.prev.ai);
+  assert.equal(s.prev.today.ai, 0);
+  assert.equal(s.prev.ai, null);
+  assert.equal(new Report(store, catalog, site, new URLSearchParams('r=7d&c=0'), now).summary().trend, undefined);
 });
 
 test('首页与今日概览按站点同一时刻截断，排除截止后的集中流量', t => {
