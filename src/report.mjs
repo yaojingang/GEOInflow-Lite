@@ -33,7 +33,7 @@ function span(from, to, tz, now, today, yearly) {
 export class Report {
   constructor(store, catalog, site, q, now = Date.now(), name = '') {
     Object.assign(this, { s: store, cat: catalog, site, q, now, tz: site.tz }); this.R = parseRange(q, site.tz, now); this.P = this.R.prev();
-    const first = t => Math.floor((store.get(`SELECT min(dh) d FROM ${t} WHERE site=?`, site.id)?.d || 0) / 100);
+    const first = t => Math.floor((store.get(`SELECT min(dh) d FROM ${t} WHERE site=?`, site.id)?.d ?? Infinity) / 100);
     this.firstH = first('h_human'); this.firstB = first('h_bot');
     this.okH = this.firstH <= this.P.from; this.okB = this.firstB <= this.P.from;
     const c = q.get('c') !== '0'; this.wantCmp = c; this.cmpH = c && this.okH; this.cmpB = c && this.okB;

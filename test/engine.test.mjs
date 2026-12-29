@@ -216,6 +216,28 @@ test('页面筛选时，跨过对比时刻的阅读时长以截止前经过的�
   }
 });
 
+test('没有采集历史时不显示涨跌，已采集但同期没有流量时显示零', t => {
+  const { store, engine, catalog, site } = bare(t);
+  const now = dayStart(20261115, site.tz) + 8 * H, before = now - 61 * 24 * H;
+  const check = (human, bot) => {
+    const report = r => new Report(store, catalog, site, new URLSearchParams({ r }), now);
+    for (const range of ['today', '7d', '30d']) {
+      const { kpi, series } = report(range).overview();
+      for (const k of ['uv', 'pv', 'visits', 'aiRef']) assert.equal(kpi[k].p, human);
+      for (const k of ['ai', 'aiPages']) assert.equal(kpi[k].p, bot);
+      assert.equal(series.prev?.pv?.at(0) ?? null, human);
+      assert.equal(series.prev?.ai?.at(0) ?? null, bot);
+    }
+    assert.deepEqual(report('7d').summary().prev.today, { uv: human, pv: human, ai: bot, aiRef: human });
+  };
+  check(null, null);
+  engine.view(site, { ...who, ts: before, path: '/', env: env() }); engine.flush();
+  check(0, null);
+  engine.hit(site, { ts: before, ip: who.ip, ua: UA.gpt, bot: catalog.match(UA.gpt), path: '/', status: 200 });
+  engine.flush();
+  check(0, 0);
+});
+
 test('阅读时长只累加差额，并受真实经过时间限制', t => {
   const a = bare(t), d = Y(a), ts = T(a, d, 9); a.engine.view(a.site, { ...who, ts, path: '/', cid: 'x', env: env() }); const g = (s, eng) => a.engine.engage(a.site, { ...who, ts: ts + s * 1000, cid: 'x', eng, scroll: 80 });
   g(10, 10); g(20, 20); g(20, 20); g(21, 99999); const e = rep(a, 'overview', 'r=yesterday').kpi.eng.v; assert.ok(e >= 20 && e <= 27, String(e));
