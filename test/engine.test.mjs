@@ -216,6 +216,62 @@ test('页面筛选时，跨过对比时刻的阅读时长以截止前经过的�
   }
 });
 
+test('趋势图按日取可用的同期，访客和机器人独立判断，整个周期仍需完整历史', t => {
+  for (const days of [7, 30]) {
+    const { store, engine, catalog, site } = bare(t);
+    const now = dayStart(20260303, site.tz) + 12.5 * H, stop = now - days * 24 * H;
+    const view = ts => engine.view(site, { ...who, ts, path: '/', env: env() });
+    const hit = (ts, ua) => engine.hit(site, { ts, ip: who.ip, ua, bot: catalog.match(ua), path: '/', status: 200 });
+    view(stop - 48 * H);
+    view(stop - 1);
+    view(stop + 1);
+    hit(stop - 24 * H, UA.gpt);
+    for (const ts of [stop - 1, stop + 1]) hit(ts, 'Googlebot/2.1');
+    engine.flush();
+    const report = (c = '1') => new Report(store, catalog, site, new URLSearchParams({ r: days + 'd', c }), now).overview();
+    const { kpi, series } = report();
+    assert.equal(kpi.pv.p, null);
+    assert.equal(kpi.ai.p, null);
+    assert.deepEqual(series.prev.pv.slice(-4), [null, 1, 0, 1]);
+    assert.deepEqual(series.prev.ai.slice(-4), [null, null, 1, 0]);
+    assert.deepEqual(series.prev.search.slice(-4), [null, null, 0, 1]);
+    assert.deepEqual(series.prev.other.slice(-4), [null, null, 0, 0]);
+    assert.equal(report('0').series.prev, null);
+  }
+});
+
+test('筛选后只比较有完整明细的当地日期，保留上期中途才有的记录', t => {
+  for (const tz of ['Asia/Shanghai', 'UTC']) {
+    const a = bare(t, { tz }), { engine, site, store, catalog } = a;
+    // 明细从 2 月 1 日 UTC 零点起可用，上海当天缺少前 8 个小时。
+    for (const day of [20260201, 20260202, 20260213]) {
+      engine.view(site, { ...who, ts: T(a, day, 10), path: '/kept', env: env() });
+    }
+    engine.flush();
+    const report = new Report(store, catalog, site, new URLSearchParams('r=30d&f=page~is~/kept'), T(a, 20260315, 12));
+    const { kpi, series } = report.overview();
+    assert.equal(kpi.pv.p, null);
+    assert.equal(series.prev.pv[report.P.ix(20260201)], tz === 'UTC' ? 1 : null);
+    assert.equal(series.prev.pv[report.P.ix(20260202)], 1);
+    assert.equal(series.prev.pv.at(-1), 1);
+  }
+});
+
+test('上期末日缺少同一时段的明细时，保留之前可用的完整日汇总', t => {
+  const a = bare(t), { store, engine, catalog, site } = a;
+  // 一月只剩小时汇总，二月明细从上海时间 1 日 8 点开始。
+  store.run('INSERT INTO h_human(site,dh,pv) VALUES(?,?,?)', site.id, 2026013010, 6);
+  store.run('INSERT INTO h_bot(site,dh,bot,hits) VALUES(?,?,?,?)', site.id, 2026013111, catalog.match(UA.gpt).id, 3);
+  engine.view(site, { ...who, ts: T(a, 20260201, 10), path: '/', env: env() });
+  engine.flush();
+  const report = q => new Report(store, catalog, site, new URLSearchParams('r=30d' + q), T(a, 20260303, 12)).overview();
+  const { kpi, series } = report('');
+  assert.equal(kpi.pv.p, null);
+  assert.deepEqual(series.prev.pv.slice(-4), [null, 6, 0, null]);
+  assert.deepEqual(series.prev.ai.slice(-4), [null, null, 3, null]);
+  assert.equal(report('&f=page~is~/').series.prev.pv, null);
+});
+
 test('没有采集历史时不显示涨跌，已采集但同期没有流量时显示零', t => {
   const { store, engine, catalog, site } = bare(t);
   const now = dayStart(20261115, site.tz) + 8 * H, before = now - 61 * 24 * H;

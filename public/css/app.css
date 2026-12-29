@@ -301,6 +301,17 @@ tr.row-detail > td { padding: 0; background: var(--sunken); white-space: normal;
 .tip div i { width: 12px; height: 3px; border-radius: 2px; flex: none; }
 .tip div span { color: var(--ink-2); }
 .tip div b { margin-left: auto; padding-left: 16px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.tip:has(.tip-trend) { width: max-content; max-width: calc(100vw - 16px); }
+.tip-trend { display: grid; grid-template-columns: auto auto auto max-content; gap: 5px 16px; align-items: center; text-align: right; color: var(--ink-3); }
+.tip-trend .key { text-align: left; color: var(--ink-2); }
+.tip-trend b { font-weight: 600; color: var(--ink); }
+.tip-trend .delta { justify-self: end; }
+@media (max-width: 420px) {
+  .tip-trend { column-gap: 9px; overflow-wrap: anywhere; }
+  .tip-trend.wide { grid-template-columns: 1fr 1fr max-content; }
+  .tip-trend.wide > :first-child { display: none; }
+  .tip-trend.wide .key { grid-column: 1 / -1; }
+}
 .empty { display: grid; place-items: center; gap: 6px; text-align: center; color: var(--ink-2); font-size: 13.5px; padding: 36px 16px; flex: 1; align-content: center; }
 .empty b { color: var(--ink); font-weight: 600; }
 

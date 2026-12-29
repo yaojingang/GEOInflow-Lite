@@ -52,15 +52,22 @@ function dashboard() {
   return { GI, env, go, pages, view: () => main().children.find(el => el.className === 'view'), title: () => main().children[0].children[1].textContent };
 }
 
-function metricsUI(GI) {
+function metricsUI(GI, charts = false) {
   const node = tag => Object.assign(GI.h(tag, {}), {
-    nodeType: 1, append(child) { this.children.push(child); },
+    nodeType: 1, append(...kids) { this.children.push(...kids); },
+    style: { setProperty() {} }, clientWidth: 650,
+    getBoundingClientRect: () => ({ left: 0, width: 650, height: 100 }),
     setAttribute(k, v) { this.props[k] = v; if (k === 'class') this.className = v; },
-    addEventListener() {}
+    addEventListener(event, run) { this[event] = run; }
   });
-  const document = { createElement: node, createElementNS: (_, tag) => node(tag), createTextNode: String, addEventListener() {} };
+  const document = { body: node('body'), createElement: node, createElementNS: (_, tag) => node(tag), createTextNode: String, addEventListener() {} };
   const window = { GI: { state: GI.state } };
-  vm.runInNewContext(fs.readFileSync(new URL('../public/js/ui.js', import.meta.url), 'utf8'), { window, document });
+  const env = { window, document, innerWidth: 900, innerHeight: 600, ResizeObserver: class { constructor(draw) { this.observe = draw; } } };
+  vm.runInNewContext(fs.readFileSync(new URL('../public/js/ui.js', import.meta.url), 'utf8'), env);
+  if (charts) {
+    vm.runInNewContext(fs.readFileSync(new URL('../public/js/charts.js', import.meta.url), 'utf8'), env);
+    window.GI.body = document.body;
+  }
   return window.GI;
 }
 
@@ -107,6 +114,36 @@ test('详情指标依次展示本期值、相同单位的同期值和涨跌，�
   assert.deepEqual(rows(card({ value: '未导入' })), ['未导入']);
   GI.state.c = false;
   assert.deepEqual(rows(card({ cur: 5, prev: 4 })), ['5']);
+});
+
+test('趋势图按悬停点比较同期，区分缺失、零值与未到来的小时', () => {
+  const { C, state, body } = metricsUI(dashboard().GI, true);
+  const text = el => typeof el === 'string' ? el : el.children.map(text).join('');
+  const up = { name: '访客', data: [20, 0, null], prev: [10, 0, null] };
+  const down = { name: 'AI 抓取', data: [3, 1, null], prev: [4, 0, null] };
+  const labels = ['早', '中', '晚'];
+  const hover = (chart, clientX) => {
+    chart.querySelector('.hit').pointermove({ clientX });
+    return body.querySelector('.tip');
+  };
+  const cells = tip => tip.querySelector('.tip-trend').children.slice(4).map(text);
+  for (const r of ['today', '7d', '30d']) {
+    Object.assign(state, { r, c: true });
+    const chart = C.inflow({ labels, up, down });
+    const tip = hover(chart, 44);
+    assert.ok(text(tip).includes(r === 'today' ? '昨日同期' : '上期同期'));
+    assert.deepEqual(cells(tip), ['访客', '20', '10', '100%', 'AI 抓取', '3', '4', '25%']);
+    assert.equal(text(tip.querySelector('.good')), '100%');
+    assert.equal(text(tip.querySelector('.bad')), '25%');
+    assert.deepEqual(cells(hover(chart, 344)), ['访客', '0', '0', '0%', 'AI 抓取', '1', '0', '新增']);
+    assert.equal(hover(chart, 644).querySelector('.delta'), null);
+    const missing = C.inflow({ labels, up, down: { ...down, prev: null } });
+    assert.deepEqual(cells(hover(missing, 44)).slice(-4), ['AI 抓取', '3', '–', '–']);
+    assert.equal(tip.querySelector('.bad'), null);
+    assert.deepEqual(cells(hover(C.lines({ labels, series: [down] }), 44)), ['AI 抓取', '3', '4', '25%']);
+    state.c = false;
+    assert.equal(text(hover(C.inflow({ labels, up, down }), 44)), '早访客20AI 抓取3');
+  }
 });
 
 test('首页每页十个站点，排序 ID 连续，跨页移动后保存全部站点', async () => {

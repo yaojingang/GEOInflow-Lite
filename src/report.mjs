@@ -270,7 +270,7 @@ export class Report {
 
   /* —— 各页面 —— */
   overview() {
-    const { R, P } = this, h = this.human(R), p = this.human(P), b = this.bots(R), pb = this.bots(P), S = (rows, X, k) => this.fill(rows, X, k, r => r[k]), kv = (v, q) => ({ v, p: this.cmpH ? q : null }), kb = (v, q) => ({ v, p: this.cmpB ? q : null }), H = f => this.cmpH ? f() : null;
+    const { R, P } = this, h = this.human(R), p = this.human(P), b = this.bots(R), pb = this.bots(P), S = (rows, X, k) => this.fill(rows, X, k, r => r[k]), kv = (v, q) => ({ v, p: this.cmpH ? q : null }), kb = (v, q) => ({ v, p: this.cmpB ? q : null });
     const A = X => sum(X.ai.map(x => x.hits)), G = (B, X, g) => this.fill(B.rows.filter(r => B.group(r.bot) === g), X, 'hits', r => r.hits), pf = this.F.some(f => f.dim === 'page' && f.op !== 'not');
     let ai = A(b), aiP = A(pb), aiS = G(b, R, 'ai'), aiSP = G(pb, P, 'ai');
     if (pf) {
@@ -278,6 +278,25 @@ export class Report {
       const x = this.aiForPages(R, paths), y = this.aiForPages(P, paths);
       aiS = this.fill(x, R); aiSP = this.fill(y, P); ai = sum(x.map(r => r.v)); aiP = sum(y.map(r => r.v));
     }
+    // 汇总需覆盖整个上期。按日趋势可单独比较已采集的日期，保留可用日期里的真实零值。
+    const comparable = (complete, first, filtered = false) => {
+      if (complete) return values => values;
+      if (!this.wantCmp || !P.partial || P.unit !== 'day' || first > P.to) return null;
+      if (filtered && P.t0 < this.hot) {
+        // 明细按 UTC 月份保存，首个当地日可能只保留了半天。
+        const day = dayKey(this.hot, this.tz);
+        first = Math.max(first, dayStart(day, this.tz) === this.hot ? day : addDays(day, 1));
+      }
+      // 末日需要零点至当前时刻的明细，此前的完整日可用汇总。
+      const from = P.ix(first), end = P.partial.start < this.hot ? P.n - 1 : P.n;
+      return from < end ? values => values.map((v, i) => i >= from && i < end ? v : null) : null;
+    };
+    const H = comparable(this.cmpH, this.firstH, this.F.length > 0), B = comparable(this.cmpB, this.firstB);
+    const prev = !H && !B ? null : {
+      uv: H?.(S(p.rows, P, 'uv')) ?? null, pv: H?.(S(p.pvRows, P, 'pv')) ?? null,
+      visits: H?.(S(p.rows, P, 'visits')) ?? null, aiRef: H?.(S(p.rows, P, 'aiv')) ?? null,
+      ai: B?.(aiSP) ?? null, search: B?.(G(pb, P, 'search')) ?? null, other: B?.(G(pb, P, 'other')) ?? null
+    };
     const eng = t => this.site.opt.humanFromLog ? null : div(t.eng, t.visits), plats = this.platforms(R, b), mc = Math.max(1, ...plats.map(x => x.crawl)), mr = Math.max(1, ...plats.map(x => x.ref));
     const setup = this.setup(h, b); if (this.F.length) { setup.unshift({ text: `筛选作用于人类访客${pf ? '；AI 抓取只按页面筛选' : '，AI 抓取显示的是全部数据'}` }); if (this.clipped) setup.unshift({ text: '筛选依赖逐条明细，所选时间超出了明细保留范围，只计算了仍保留的部分' }); }
     const pages = this.pagesHuman(R, 60), aiBy = new Map(this.aiByPath(R).map(r => [r.path, r.hits])), hu = h.rows, grid = () => Array.from({ length: 7 }, () => Array(24).fill(0)), hg = grid(), ag = this.aiHeat(R), wd = d => (dayNum(d) + 3) % 7;
@@ -286,7 +305,7 @@ export class Report {
     return {
       kpi: { uv: kv(h.tot.uv, p.tot.uv), pv: kv(h.tot.pv, p.tot.pv), visits: kv(h.tot.visits, p.tot.visits), bounce: kv(div(h.tot.bounces, h.tot.visits), div(p.tot.bounces, p.tot.visits)), eng: kv(eng(h.tot), eng(p.tot)), ai: kb(ai, aiP), aiRef: kv(h.tot.aiv || 0, p.tot.aiv || 0), aiPages: kb(this.aiPages(R), this.cmpB ? this.aiPages(P) : null), ratio: kb(div(ai, h.tot.aiv), this.okH ? div(aiP, p.tot.aiv) : null) },
       uvNote: this.site.opt.persist ? (R.days > 1 ? '跨天去重，误差约 ±2%' : '当天去重') : R.days > 1 ? '按天去重后相加；开启访客标识后可跨天去重' : '当天去重',
-      series: { labels: R.labels, full: R.full, uv: S(h.rows, R, 'uv'), pv: S(h.pvRows, R, 'pv'), visits: S(h.rows, R, 'visits'), ai: aiS, search: G(b, R, 'search'), other: G(b, R, 'other'), aiRef: S(h.rows, R, 'aiv'), prev: this.cmpH || this.cmpB ? { uv: H(() => S(p.rows, P, 'uv')), pv: H(() => S(p.pvRows, P, 'pv')), visits: H(() => S(p.rows, P, 'visits')), ai: this.cmpB ? aiSP : null, aiRef: H(() => S(p.rows, P, 'aiv')) } : null },
+      series: { labels: R.labels, full: R.full, uv: S(h.rows, R, 'uv'), pv: S(h.pvRows, R, 'pv'), visits: S(h.rows, R, 'visits'), ai: aiS, search: G(b, R, 'search'), other: G(b, R, 'other'), aiRef: S(h.rows, R, 'aiv'), prev },
       platforms: plats.map(({ r, ...x }) => x).sort((x, y) => y.crawl / mc + y.ref / mr - x.crawl / mc - x.ref / mr).slice(0, 12), pages: pages.slice(0, 8).map(r => ({ path: this.S(r.path), title: this.title(r.path), pv: r.pv, ai: aiBy.get(r.path) || 0 })),
       channels: chans.map(c => ({ key: c.key, visits: c.visits })), heat: R.days > 1 ? { human: hg, ai: ag } : null, insights: this.F.length ? [] : this.insights({ h, p, b, pb, plats }), setup, places: [...regions, ...countries].sort((x, y) => y.uv - x.uv).slice(0, 6).map(r => ({ name: r.name, uv: r.uv }))
     };

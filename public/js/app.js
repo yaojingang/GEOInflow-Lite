@@ -239,7 +239,10 @@
       chrome(p);
     }
     const cb = d?.noPrev && tools.querySelector('.cmp-btn');
-    if (cb) { cb.replaceChildren(icon('info', 15), { all: '上期数据不完整', H: '访客上期不完整', B: 'AI 上期不完整' }[d.noPrev]); cb.title = '上一周期里有一部分早于开始统计的日期，对比会夸大涨幅，所以没有显示'; }
+    if (cb) {
+      cb.replaceChildren(icon('info', 15), { all: '上期数据不完整', H: '访客上期不完整', B: 'AI 上期不完整' }[d.noPrev]);
+      cb.title = page === 'overview' && d.series?.prev ? '历史不足的指标不比较全期汇总，趋势图仍可查看有记录的同期数据' : '上一周期里有一部分早于开始统计的日期，对比会夸大涨幅，所以没有显示';
+    }
     view.dataset.page = page;
     keepFocus(view, () => view.replaceChildren(node));
     if (previous !== page) scrollTo(0, 0);

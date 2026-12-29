@@ -1,6 +1,6 @@
 /* GEOInflow Lite 图表库：纯 SVG，无依赖，随容器宽度重绘，全部带悬停读数 */
 (() => {
-  const { h, s, F, tip, tipOn, legend, empty } = window.GI;
+  const GI = window.GI, { h, s, F, tip, tipOn, legend, empty, metricChange } = GI;
   const C = {};
 
   function mount(height, draw, label) {
@@ -63,6 +63,16 @@
     svg.append(g, hit);
   }
 
+  function trendRows(series, i, fmt) {
+    const compare = GI.state.c && ['today', '7d', '30d'].includes(GI.state.r) && series.some(a => 'prev' in a);
+    return series.flatMap(a => {
+      const value = a.data[i], before = a.prev?.[i], row = { name: a.name, color: a.color, value: fmt(value) };
+      if (compare) return { ...row, previous: fmt(before), change: metricChange(value, before) };
+      if (GI.state.c && a.prev) return [row, { color: a.color, name: '上期', value: fmt(before) }];
+      return row;
+    });
+  }
+
   /* ① 对流图（本产品的主图）：水线之上是人类，之下是 AI，共用时间轴、各自刻度 */
   C.inflow = ({ labels, full, up, down, context = [], height = 330, fmt = F.int }) => {
     const band = 28, top = Math.round((height - band) * 0.55), bot = height - band - top, L = 44;
@@ -78,9 +88,7 @@
       if (up.prev) dashed(svg, up.prev, x, yu, up.color); if (down.prev) dashed(svg, down.prev, x, yd, down.color);
       svg.append(s('line', { class: 'base', x1: L, x2: w, y1: top, y2: top }), s('line', { class: 'base', x1: L, x2: w, y1: top + band, y2: top + band }));
       xLabels(svg, labels, x, top + band / 2 + 4, w);
-      cross(svg, { n, x, w, h: height, left: L, title: i => (full || labels)[i], rows: i => [
-        { color: up.color, name: up.name, value: fmt(up.data[i]) }, up.prev && { color: up.color, name: '上期', value: fmt(up.prev[i]) },
-        { color: down.color, name: down.name, value: F.int(down.data[i]) }, down.prev && { color: down.color, name: '上期', value: F.int(down.prev[i]) }, ...context.map(c => ({ color: c.color, name: c.name, value: F.int(c.data[i]) }))].filter(Boolean),
+      cross(svg, { n, x, w, h: height, left: L, title: i => (full || labels)[i], rows: i => trendRows([up, down, ...context], i, fmt),
         dots: i => [{ y: up.data[i] == null ? null : yu(up.data[i]), color: up.color }, { y: down.data[i] == null ? null : yd(down.data[i]), color: down.color }] });
     }, `${up.name}与${down.name}的对照趋势`);
   };
@@ -93,7 +101,7 @@
     for (const t of tk) { if (t) g.append(s('line', { x1: L, x2: w, y1: y(t), y2: y(t) })); svg.append(s('text', { x: L - 8, y: y(t) + 4, 'text-anchor': 'end' }, axisFmt(t))); }
     for (const a of series) { if (a.prev) dashed(svg, a.prev, x, y, a.color); area(svg, a.data, x, y, H, a.color, { wash: wash && series.length === 1 ? 0.12 : 0, part: partOf(full) }); }
     svg.append(s('line', { class: 'base', x1: L, x2: w, y1: H, y2: H })); xLabels(svg, labels, x, height - 7, w);
-    cross(svg, { n, x, w, h: H, left: L, title: i => (full || labels)[i], rows: i => series.flatMap(a => [{ color: a.color, name: a.name, value: fmt(a.data[i]) }, a.prev && { color: a.color, name: '上期', value: fmt(a.prev[i]) }]).filter(Boolean), dots: i => series.map(a => ({ y: a.data[i] == null ? null : y(a.data[i]), color: a.color })) });
+    cross(svg, { n, x, w, h: H, left: L, title: i => (full || labels)[i], rows: i => trendRows(series, i, fmt), dots: i => series.map(a => ({ y: a.data[i] == null ? null : y(a.data[i]), color: a.color })) });
   }, series.map(a => a.name).join('、') + '趋势');
 
   /* ③ 堆叠柱 */

@@ -20,7 +20,7 @@
           labels: S.labels, full: S.full,
           up: { name: METRICS[metric][0], color: HUMAN, data: S[metric], prev: S.prev?.[metric] },
           down: { name: AIM[aiMetric][0], color: AI, data: S[aiMetric], prev: S.prev?.[aiMetric] },
-          context: ctx ? [{ name: '搜索引擎抓取', color: 'var(--search)', data: S.search }, { name: '其他机器人', color: 'var(--other)', data: S.other }] : []
+          context: ctx ? [{ name: '搜索引擎抓取', color: 'var(--search)', data: S.search, prev: S.prev?.search }, { name: '其他机器人', color: 'var(--other)', data: S.other, prev: S.prev?.other }] : []
         });
         const hk = (id, name, options) => kpi({ name, cur: k[id].v, prev: k[id].p, ...options });
         const ratio = period => k.ai[period] > 0 && k.aiRef[period] === 0 ? '只抓取' : undefined;

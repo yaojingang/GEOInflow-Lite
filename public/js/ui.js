@@ -112,10 +112,21 @@ window.GI = window.GI || {};
 
   /* —— 提示框 —— */
   let tipEl;
+  const previousLabel = () => GI.state?.r === 'today' ? '昨日同期' : '上期同期';
+  function comparisonTip(rows) {
+    const wide = rows.some(r => r.value.length > 6 || r.previous.length > 6);
+    return h('section', { class: 'tip-trend num' + (wide ? ' wide' : '') },
+      h('span'), h('span', '本期'), h('span', previousLabel()), h('span', '涨跌'),
+      rows.map(r => [
+        h('span', { class: 'key' }, h('i', { style: { background: r.color } }), r.name),
+        h('b', r.value), h('span', r.previous), r.change || h('span', '–')
+      ]));
+  }
   const tip = {
-    show(e, title, rows) {
+    show(e, title, rows = []) {
       if (!tipEl) document.body.append(tipEl = h('div', { class: 'tip', role: 'status' }));
-      tipEl.replaceChildren(...[title && h('h5', title), ...(rows || []).map(r => h('div', r.color ? h('i', { style: { background: r.color } }) : null, r.name ? h('span', r.name) : null, r.value != null ? h('b', r.value) : null))].filter(Boolean));
+      fill(tipEl, title && h('h5', title), rows[0]?.previous != null ? comparisonTip(rows) :
+        rows.map(r => h('div', r.color ? h('i', { style: { background: r.color } }) : null, r.name ? h('span', r.name) : null, r.value != null ? h('b', r.value) : null)));
       tipEl.classList.add('on');
       const b = tipEl.getBoundingClientRect(), x = e.clientX ?? 0, y = e.clientY ?? 0;
       tipEl.style.left = Math.max(8, x + 16 + b.width > innerWidth - 8 ? x - b.width - 14 : x + 16) + 'px';
@@ -218,7 +229,7 @@ window.GI = window.GI || {};
 
   function kpi({ name, cur, prev, format = F.n, value = format(cur), prevValue, unit, help, invert, neutral, onclick, pressed }) {
     const compare = GI.state?.c !== false && prev !== undefined;
-    const label = GI.state?.r === 'today' ? '昨日同期' : '上期同期';
+    const label = previousLabel();
     const before = compare ? prevValue ?? format(prev) : null;
     let detail = prev == null ? prevValue ?? '暂无数据' : before;
     if (prev != null && format === F.n) detail = F.int(prev);
