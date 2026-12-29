@@ -22,15 +22,16 @@
           down: { name: AIM[aiMetric][0], color: AI, data: S[aiMetric], prev: S.prev?.[aiMetric] },
           context: ctx ? [{ name: '搜索引擎抓取', color: 'var(--search)', data: S.search }, { name: '其他机器人', color: 'var(--other)', data: S.other }] : []
         });
-        const hk = (id, name, val, o = {}) => kpi({ name, value: val, cur: k[id]?.v, prev: k[id]?.p, ...o });
+        const hk = (id, name, options) => kpi({ name, cur: k[id].v, prev: k[id].p, ...options });
+        const ratio = period => k.ai[period] > 0 && k.aiRef[period] === 0 ? '只抓取' : undefined;
         box.replaceChildren(sheet(
           h('div', { class: 'kpi-groups' },
             h('div', { class: 'kpi-group' }, h('header', h('i', { style: { background: HUMAN } }), '人类访客'), h('div', { class: 'kpis', style: { '--n': 5 } },
-              ...Object.keys(METRICS).map(m => hk(m, METRICS[m][0], F.n(k[m].v), { onclick: () => { metric = m; draw(); }, pressed: metric === m, help: m === 'uv' ? d.uvNote : null })),
-              hk('bounce', '跳出率', F.pct(k.bounce.v), { invert: true, help: '只看了一页、也没有触发任何事件的访问占比' }), hk('eng', '平均阅读', F.durK(k.eng.v), { help: '页面可见且处于前台的时间，按访问平均；切到后台不计时' }))),
+              ...Object.keys(METRICS).map(m => hk(m, METRICS[m][0], { onclick: () => { metric = m; draw(); }, pressed: metric === m, help: m === 'uv' ? d.uvNote : null })),
+              hk('bounce', '跳出率', { format: F.pct, invert: true, help: '只看了一页、也没有触发任何事件的访问占比' }), hk('eng', '平均阅读', { format: F.durK, help: '页面可见且处于前台的时间，按访问平均；切到后台不计时' }))),
             h('div', { class: 'kpi-group' }, h('header', h('i', { style: { background: AI } }), 'AI 流量'), h('div', { class: 'kpis', style: { '--n': 4 } },
-              ...Object.keys(AIM).map(m => hk(m, AIM[m][0], F.n(k[m].v), { onclick: () => { aiMetric = m; draw(); }, pressed: aiMetric === m, neutral: m === 'ai', help: m === 'ai' ? 'AI 爬虫对页面内容的请求次数，不含图片、样式等静态资源' : '从 ChatGPT、豆包、Kimi 等 AI 助手点击进站的访问' })),
-              hk('aiPages', '被抓取页面', F.n(k.aiPages.v), { neutral: true }), hk('ratio', '抓取引荐比', k.ratio.v == null ? (k.ai.v ? '只抓取' : '–') : F.ratio(k.ratio.v), { neutral: true, help: 'AI 每抓取多少次页面，才带来 1 次真人访问；AI 原生应用通常不带来源，实际比值可能更低' })))),
+              ...Object.keys(AIM).map(m => hk(m, AIM[m][0], { onclick: () => { aiMetric = m; draw(); }, pressed: aiMetric === m, help: m === 'ai' ? 'AI 爬虫对页面内容的请求次数，不含图片、样式等静态资源' : '从 ChatGPT、豆包、Kimi 等 AI 助手点击进站的访问' })),
+              hk('aiPages', '被抓取页面'), hk('ratio', '抓取引荐比', { format: F.ratio, value: ratio('v'), prevValue: ratio('p'), neutral: true, help: 'AI 每抓取多少次页面，才带来 1 次真人访问；AI 原生应用通常不带来源，实际比值可能更低' })))),
           h('section', { class: 'cell' }, h('div', { class: 'cell-h' }, h('h2', '人类与 AI 流量'), h('div', { class: 'sp row wrap' }, legend([{ name: METRICS[metric][0], color: HUMAN }, { name: AIM[aiMetric][0], color: AI }, ...(ctx ? [{ name: '搜索引擎', color: 'var(--search)' }, { name: '其他机器人', color: 'var(--other)' }] : []), ...(S.prev ? [{ name: '上期', color: 'var(--ink-3)', dash: true }] : [])]), h('button', { class: 'btn small', 'aria-pressed': String(ctx), onclick: () => { ctx = !ctx; draw(); } }, ctx ? '隐藏其他机器人' : '叠加其他机器人'))), chart)));
       };
       draw();
@@ -56,7 +57,7 @@
       const d = await GI.api.get('r/page?' + GI.query({ path }));
       GI.fill(body, h('div', { class: 'dialog-lead' }, h('p', { class: 'row wrap' }, h('span', { class: 'muted' }, d.title || '未采集到标题'), h('a', { class: 'link row', style: { gap: '4px' }, href: d.url, target: '_blank', rel: 'noopener noreferrer' }, '打开页面', icon('refer', 13))), h('button', { class: 'btn', onclick: () => { dr.close(); GI.filter('page', path); } }, icon('filter', 15), '用这个页面筛选')),
         GI.pages[GI.cur]?.filters && GI.state.filters.length ? h('p', { class: 'note', style: { 'margin-bottom': '16px' } }, '这里是该页面的全部数据，不受当前筛选影响') : null,
-        sheet(h('div', { class: 'cell', style: { padding: '8px' } }, h('div', { class: 'kpis', style: { '--n': 4 } }, kpi({ name: '浏览量', value: F.n(d.pv), cur: d.pv, prev: d.pvPrev }), kpi({ name: '平均阅读', value: F.durK(d.eng) }), kpi({ name: 'AI 抓取', value: F.n(d.ai), cur: d.ai, prev: d.aiPrev, neutral: true }), kpi({ name: 'AI 引荐', value: F.n(d.aiRef) }))),
+        sheet(h('div', { class: 'cell', style: { padding: '8px' } }, h('div', { class: 'kpis', style: { '--n': 4 } }, kpi({ name: '浏览量', cur: d.pv, prev: d.pvPrev }), kpi({ name: '平均阅读', value: F.durK(d.eng) }), kpi({ name: 'AI 抓取', cur: d.ai, prev: d.aiPrev }), kpi({ name: 'AI 引荐', value: F.n(d.aiRef) }))),
           cell(12, '人类与 AI', {}, C.inflow({ labels: d.series.labels, full: d.series.full, height: 230, up: { name: '浏览量', color: HUMAN, data: d.series.pv }, down: { name: 'AI 抓取', color: AI, data: d.series.ai } })),
           cell(6, '从哪里来', { keep: true }, bars(d.sources.map(x => ({ label: x.name, value: x.n })), { limit: 6 })), cell(6, '谁来抓取', { keep: true }, bars(d.bots.map(x => ({ label: x.name, value: x.n })), { kind: 'ai', limit: 6, empty: '没有 AI 抓取记录' }))));
     } catch (e) { body.replaceChildren(empty('没有读取到页面数据', e.message)); }

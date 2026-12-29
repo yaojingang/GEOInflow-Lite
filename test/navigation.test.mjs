@@ -52,12 +52,23 @@ function dashboard() {
   return { GI, env, go, pages, view: () => main().children.find(el => el.className === 'view'), title: () => main().children[0].children[1].textContent };
 }
 
+function metricsUI(GI) {
+  const node = tag => Object.assign(GI.h(tag, {}), {
+    nodeType: 1, append(child) { this.children.push(child); },
+    setAttribute(k, v) { this.props[k] = v; if (k === 'class') this.className = v; },
+    addEventListener() {}
+  });
+  const document = { createElement: node, createElementNS: (_, tag) => node(tag), createTextNode: String, addEventListener() {} };
+  const window = { GI: { state: GI.state } };
+  vm.runInNewContext(fs.readFileSync(new URL('../public/js/ui.js', import.meta.url), 'utf8'), { window, document });
+  return window.GI;
+}
+
 async function homeList() {
   const { GI, env } = dashboard(), root = env.document.getElementById();
   env.history = { replaceState(state) { this.state = state; } };
-  const ui = { window: {}, document: { addEventListener() {} } };
-  vm.runInNewContext(fs.readFileSync(new URL('../public/js/ui.js', import.meta.url), 'utf8'), ui);
-  Object.assign(GI, { C: { sparkFlow: () => null }, F: ui.window.GI.F });
+  const { F, metricChange } = metricsUI(GI);
+  Object.assign(GI, { C: { sparkFlow: () => null }, F, metricChange });
   vm.runInNewContext(fs.readFileSync(new URL('../public/js/pages/system.js', import.meta.url), 'utf8'), env);
   const sites = Array.from({ length: 11 }, (_, i) => ({
     pid: 's' + i, name: '站点' + i, today: { uv: i, pv: 15, ai: 6, aiRef: 0 }, uv: 20 + i, pv: 40, ai: 30, aiRef: 2,
@@ -73,6 +84,30 @@ async function homeList() {
   const [, prev, next] = root.querySelector('.site-pager').children;
   return { GI, root, list, head, metrics, sites, writes, ranks, prev, next };
 }
+
+test('详情指标依次展示本期值、相同单位的同期值和涨跌，关闭对比后仅显示本期', () => {
+  const { GI } = dashboard(), { kpi, F } = metricsUI(GI);
+  Object.assign(GI.state, { c: true, r: 'today' });
+  const text = el => typeof el === 'string' ? el : el.children.map(text).join('');
+  const card = opts => kpi({ name: '指标', ...opts });
+  const rows = el => el.children.filter(x => ['v', 'kpi-previous', 'delta'].includes(x.className?.split(' ')[0])).map(text);
+  const count = card({ cur: 1200, prev: 1000 });
+  assert.deepEqual(rows(count), ['1,200', '1,000', '20%']);
+  assert.equal(count.querySelector('.kpi-previous').props.title, '昨日同期 1,000');
+  GI.state.r = '7d';
+  const bounce = card({ cur: .42, prev: .5, format: F.pct, invert: true });
+  assert.deepEqual(rows(bounce), ['42%', '50%', '16%']);
+  assert.equal(bounce.querySelector('.delta').className, 'delta good');
+  assert.equal(bounce.querySelector('.kpi-previous').props.title, '上期同期 50%');
+  assert.deepEqual(rows(card({ cur: 75, prev: 60, format: F.durK })), ['1分15秒', '1分00秒', '25%']);
+  assert.deepEqual(rows(card({ cur: 4, prev: 5, format: F.ratio })), ['4 : 1', '5 : 1', '20%']);
+  assert.deepEqual(rows(card({ cur: 12, prev: 0 })), ['12', '0', '新增']);
+  assert.deepEqual(rows(card({ cur: 0, prev: 0 })), ['0', '0', '0%']);
+  assert.deepEqual(rows(card({ cur: 12, prev: null })), ['12', '–']);
+  assert.deepEqual(rows(card({ value: '未导入' })), ['未导入']);
+  GI.state.c = false;
+  assert.deepEqual(rows(card({ cur: 5, prev: 4 })), ['5']);
+});
 
 test('首页每页十个站点，排序 ID 连续，跨页移动后保存全部站点', async () => {
   const { GI, root, list, head, metrics, sites, writes, ranks, prev, next } = await homeList();
@@ -111,11 +146,11 @@ test('首页仅比较今日与昨日同期，区分涨跌、持平、零基数�
   await GI.sitesPage(root);
   const changes = root.querySelector('.site-rows').children.slice(0, 2).map(row => metrics(row).map(metric => {
     const d = metric.querySelector('.delta');
-    return d ? [d.className, d.children[0]?.tag, d.children.at(-1)] : null;
+    return d ? [d.className, d.children[0]?.props?.['aria-label'], d.children.at(-1)] : null;
   }));
   assert.deepEqual(changes, [
-    [['delta good', 'arrowUp', '25%'], ['delta bad', 'arrowDown', '33.3%'], null, ['delta bad', 'arrowDown', '100%']],
-    [['delta', undefined, '0%'], ['delta good', 'arrowUp', '<0.1%'], ['delta', undefined, '0%'], ['delta good', 'arrowUp', '新增']]
+    [['delta good', '上涨', '25%'], ['delta bad', '下降', '33.3%'], null, ['delta bad', '下降', '100%']],
+    [['delta', undefined, '0%'], ['delta good', '上涨', '<0.1%'], ['delta', undefined, '0%'], ['delta good', '上涨', '新增']]
   ]);
 });
 

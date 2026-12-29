@@ -203,8 +203,33 @@ window.GI = window.GI || {};
     const el = h('div', { class: 'seg', role: 'group' }, items.map(([k, t]) => h('button', { 'aria-pressed': String(k === value), onclick: e => { for (const b of el.children) b.setAttribute('aria-pressed', String(b === e.currentTarget)); on(k); } }, t)));
     return el;
   };
-  const kpi = ({ name, value, unit, cur, prev, help, invert, neutral, onclick, pressed }) => h(onclick ? 'button' : 'div', { class: 'kpi', onclick, 'aria-pressed': onclick ? String(!!pressed) : null },
-    h('div', { class: 'k' }, name, help ? q(help) : null), h('div', { class: 'v' }, value, unit ? h('small', unit) : null), delta(cur, prev, { invert, neutral }) || h('span', { class: 'delta' }, ' '));
+  const largeChange = new Intl.NumberFormat('zh-CN', { style: 'percent', notation: 'compact', maximumSignificantDigits: 3 });
+  function metricChange(value, before, { invert = false, neutral = false } = {}) {
+    if (value == null || before == null) return null;
+    if (value === before) return h('span', { class: 'delta', title: '与上期持平' }, '0%');
+    const up = value > before, direction = up ? '上涨' : '下降';
+    const rate = before === 0 ? null : Math.abs(value - before) / before;
+    const percent = rate == null ? '新增' : F.pct(rate, rate >= 10 ? 0 : 1);
+    const compact = rate != null && Math.round(rate * 100) >= 10000;
+    const title = rate == null ? '上期为 0，本期新增' : '比上期' + direction + percent;
+    return h('span', { class: 'delta ' + (neutral ? '' : up !== invert ? 'good' : 'bad') + (compact ? ' compact' : ''), title },
+      icon(up ? 'arrowUp' : 'arrowDown', compact ? 10 : 12, direction), compact ? largeChange.format(rate) : percent);
+  }
+
+  function kpi({ name, cur, prev, format = F.n, value = format(cur), prevValue, unit, help, invert, neutral, onclick, pressed }) {
+    const compare = GI.state?.c !== false && prev !== undefined;
+    const label = GI.state?.r === 'today' ? '昨日同期' : '上期同期';
+    const before = compare ? prevValue ?? format(prev) : null;
+    let detail = prev == null ? prevValue ?? '暂无数据' : before;
+    if (prev != null && format === F.n) detail = F.int(prev);
+    if (prev != null && format === F.durK) detail = F.dur(prev);
+    return h(onclick ? 'button' : 'div', { class: 'kpi', onclick, 'aria-pressed': onclick ? String(!!pressed) : null },
+      h('div', { class: 'k' }, name, help ? q(help) : null),
+      h('div', { class: 'v' }, value, unit ? h('small', unit) : null),
+      compare && h('span', { class: 'sr' }, label),
+      compare && h('div', { class: 'kpi-previous faint', title: label + ' ' + detail }, before),
+      compare && metricChange(cur, prev, { invert, neutral }));
+  }
 
   /* 排行条：rows [{label,value,sub,onclick,title}] */
   function bars(rows, { kind = 'human', head, fmt = F.n, sub, limit = 8, empty: em } = {}) {
@@ -286,5 +311,5 @@ window.GI = window.GI || {};
   }
   const csvBtn = (name, cols, rows) => h('button', { class: 'btn small', onclick: () => csv(name, cols, rows) }, icon('dl', 14), '导出 CSV');
 
-  Object.assign(GI, { h, s, fill, icon, logo, F, delta, tip, tipOn, q, keepFocus, pop, closePop, closeLayers, dialog, modal, confirm, toast, copy, code, cell, sheet, legend, tag, empty, seg, kpi, bars, table, pathCols, pathCell, pageUrl, pageCol, pageVisitCol, mini, toggle, csv, csvBtn });
+  Object.assign(GI, { h, s, fill, icon, logo, F, delta, tip, tipOn, q, keepFocus, pop, closePop, closeLayers, dialog, modal, confirm, toast, copy, code, cell, sheet, legend, tag, empty, seg, kpi, metricChange, bars, table, pathCols, pathCell, pageUrl, pageCol, pageVisitCol, mini, toggle, csv, csvBtn });
 })();
