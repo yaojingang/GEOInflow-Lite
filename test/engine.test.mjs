@@ -67,7 +67,7 @@ test('站点上期值与概览一致，按同期钟点截断，访客与爬虫�
   hit(13, 5); hit(7, 4); hit(7, 4); hit(7, 6);
   engine.flush();
   const { prev } = report('r=7d&c=1').summary();
-  assert.equal(prev.ai, 2);
+  assert.equal(prev.ai, 3); // 4:00 的两次抓取均早于 4:30，全部计入。
   for (const [range, values] of [['today', prev.today], ['7d', prev]]) {
     const { kpi } = report('r=' + range + '&c=1').overview();
     for (const key of ['uv', 'pv', 'ai', 'aiRef']) assert.equal(values[key], kpi[key].p);
@@ -115,6 +115,104 @@ test('昨日为夏令时切换日时，按当地中午对比，午夜从零开�
     const summary = now => new Report(store, catalog, site, new URLSearchParams('r=7d&c=1'), now).summary();
     assert.deepEqual(summary(today).prev.today, { uv: 0, pv: 0, ai: 0, aiRef: 0 });
     assert.deepEqual(summary(today + 12 * H).prev.today, { uv: 1, pv: 1, ai: 1, aiRef: 1 });
+  }
+});
+
+for (const [range, days] of [['today', 1], ['7d', 7], ['30d', 30]]) {
+  test(`站点概览 ${range} 按当地时刻比较，涨跌与趋势同口径`, t => {
+    const { site, engine, store, catalog } = bare(t, { tz: 'Asia/Kathmandu', opt: { persist: true } });
+    engine.secret = Buffer.alloc(32); // 固定测试访客的去重草图，避免随机碰撞。
+    const today = dayStart(20260303, site.tz), now = today + 12.5 * H;
+    const end = now - days * 24 * H, first = today - (2 * days - 1) * 24 * H;
+    const view = (ts, vid, path = '/') => engine.view(site, { ...who, vid, ts, path, cid: vid, env: env('https://chatgpt.com/') });
+    const hit = (ts, path = '/', status = 200) => engine.hit(site, { ts, ip: who.ip, ua: UA.gpt, bot: catalog.match(UA.gpt), path, status });
+    const pair = (ts, vid, path) => { view(ts, vid, path); hit(ts, path); };
+    pair(first - M, 'outside', '/outside');
+    pair(first, 'repeat');
+    if (days > 1) pair(first + 23 * H, 'evening', '/evening');
+    pair(end - 29 * M, 'repeat');
+    engine.engage(site, { ...who, vid: 'repeat', cid: 'repeat', ts: end - 28 * M, eng: 30, scroll: 10 });
+    view(end - M, 'repeat', '/inside');
+    hit(end - M, '/error', 404);
+    pair(end - 1, 'boundary', '/boundary');
+    view(end, 'boundary', '/late'); // 同一次访问，截止后才看第二页
+    for (let i = 0; i < 8; i++) pair(end + i * M, 'late' + i, '/late');
+    pair(today + M, 'today');
+    pair(now, 'future', '/future');
+    engine.flush();
+    const report = (q = '', at = now) => new Report(store, catalog, site, new URLSearchParams('r=' + range + q), at);
+    const { kpi, series } = report().overview(), n = days === 1 ? 3 : 4;
+    const expected = { uv: n - 1, pv: n + 1, visits: n, aiRef: n, ai: n + 1, aiPages: n - 1, ratio: (n + 1) / n, bounce: (n - 1) / n, eng: 30 / n };
+    for (const [k, v] of Object.entries(expected)) assert.equal(kpi[k].p, v, range + ' ' + k);
+    for (const k of ['uv', 'pv', 'visits', 'ai', 'aiRef', 'aiPages']) assert.equal(kpi[k].v, 1, range + ' ' + k);
+    for (const k of ['pv', 'visits', 'ai', 'aiRef']) assert.equal(series.prev[k].reduce((a, x) => a + x, 0), expected[k], range + ' ' + k);
+    assert.equal(series.prev.pv[days === 1 ? 12 : days - 1], 3);
+    if (days === 1) assert.equal(series.prev.ai[13], null);
+    const hidden = report('&c=0').overview();
+    assert.ok(Object.values(hidden.kpi).every(x => x.p === null));
+    assert.equal(hidden.series.prev, null);
+    assert.equal(report('&f=page~is~/late').overview().kpi.pv.p, 0);
+    assert.equal(report('&f=page~is~/late').overview().kpi.ai.p, 0);
+    assert.equal(report('&f=channel~is~ai').overview().kpi.pv.p, expected.pv);
+    assert.equal(report('', now + 1).overview().kpi.pv.p, expected.pv + 2);
+    if (days > 1) {
+      const prev = report().summary().prev;
+      for (const k of ['uv', 'pv', 'ai', 'aiRef']) assert.equal(prev[k], expected[k]);
+    }
+  });
+}
+
+test('详情中的单页、AI 报表和转化对比排除上期截止后的活动', t => {
+  const a = bare(t, { opt: { persist: true } }), { store, catalog, engine } = a;
+  store.run("INSERT INTO goal(site,name,type,match) VALUES(?, '提交', 'event', 'done')", a.site.id);
+  engine.loadSites();
+  const site = engine.sites.get(a.site.id);
+  const now = dayStart(20260312, site.tz) + 10.5 * H, stop = now - 7 * 24 * H;
+  const view = (ts, vid, ref = 'https://chatgpt.com/') => engine.view(site, { ...who, vid, ts, path: '/test', env: env(ref) });
+  const hit = (ts, path, status) => engine.hit(site, { ts, ip: who.ip, ua: UA.gpt, bot: catalog.match(UA.gpt), path, status });
+  const done = (ts, vid) => engine.event(site, { ...who, vid, ts, path: '/test', name: 'done', env: env() });
+  view(stop - 6 * 24 * H, 'first', ''); hit(stop - 6 * 24 * H, '/test', 200);
+  view(stop - 2 * M, 'before'); done(stop - M, 'before'); hit(stop - M, '/test', 404);
+  view(stop - M, 'cross'); done(stop, 'cross'); view(stop + M, 'late'); done(stop + M, 'late');
+  hit(stop, '/test', 200); hit(stop + M, '/late', 200);
+  engine.flush();
+  const report = () => new Report(store, catalog, site, new URLSearchParams('r=7d&path=/test'), now);
+  const page = report().page();
+  assert.equal(page.pvPrev, 3); assert.equal(page.aiPrev, 2);
+  const { kpi } = report().referrals();
+  assert.equal(kpi.visits.p, 2); assert.equal(kpi.share.p, 2 / 3); assert.equal(kpi.bounce.p, .5); assert.equal(kpi.conv.p, .5);
+  const bot = report().crawlers().kpi;
+  assert.equal(bot.hits.p, 2); assert.equal(bot.pages.p, 1); assert.equal(bot.err.p, .5);
+  const goals = report().goals();
+  assert.equal(goals.goals[0].prev, 1); assert.equal(goals.series.prev.at(-1), 1);
+});
+
+test('近 7 天跨午夜的访问只计算截止前的活动，整点排除下一小时', t => {
+  const { store, catalog, engine, site } = bare(t, { opt: { persist: true } });
+  const now = dayStart(20260108, site.tz), stop = now - 7 * 24 * H;
+  const view = (ts, vid) => engine.view(site, { ...who, vid, ts, path: '/', env: env() });
+  const asset = ts => engine.hit(site, { ts, ip: who.ip, ua: UA.gpt, bot: catalog.match(UA.gpt), path: '/a.css', status: 200, bytes: 20 });
+  engine.hit(site, { ts: stop - 6 * 24 * H, ip: who.ip, ua: UA.gpt, bot: catalog.match(UA.gpt), path: '/', status: 200 });
+  view(stop - 6 * 24 * H, 'first'); asset(stop - 6 * 24 * H);
+  view(stop - M, 'same'); view(stop + M, 'same'); asset(stop + M);
+  engine.flush();
+  const report = at => new Report(store, catalog, site, new URLSearchParams('r=7d'), at);
+  assert.equal(report(now).overview().kpi.bounce.p, 1);
+  assert.equal(report(now + 2 * M).overview().kpi.bounce.p, .5);
+  assert.equal(report(now).crawlers().kpi.bytes.p, 20);
+  assert.equal(report(now + 2 * M).crawlers().kpi.bytes.p, null);
+  assert.equal(report(now + H).crawlers().kpi.bytes.p, 40);
+});
+
+test('页面筛选时，跨过对比时刻的阅读时长以截止前经过的秒数为上限', t => {
+  const { site, store, catalog, engine } = bare(t);
+  const now = dayStart(20260217, site.tz) + 9.5 * H, stop = now - 24 * H;
+  engine.view(site, { ...who, ts: stop - 10_000, path: '/read', cid: 'read', env: env() });
+  engine.engage(site, { ...who, ts: stop + 20_000, cid: 'read', eng: 30, scroll: 60 });
+  engine.flush();
+  for (const f of ['', '&f=page~is~/read']) {
+    const { kpi } = new Report(store, catalog, site, new URLSearchParams('r=today' + f), now).overview();
+    assert.equal(kpi.eng.p, 10);
   }
 });
 

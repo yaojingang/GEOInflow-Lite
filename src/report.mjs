@@ -3,9 +3,9 @@ import { AI_PURPOSES } from './catalog.mjs';
 import { CH, CH_KEY, CH_NAME, PLATFORMS } from './channel.mjs';
 import { DIM } from './engine.mjs';
 import { VER_KEY } from './ip.mjs';
-import { listRaw } from './db.mjs';
+import { VISIT_COLS, listRaw } from './db.mjs';
 import { CHINA, PROVINCES, aliases, isDomesticCity, placeName } from './places.mjs';
-import { HLL_M, addDays, dayKey, dayNum, dayStart, fromIso, hllCount, hourKey, isoDay, monthStart, numDay, tzOffset, weekStart } from './util.mjs';
+import { HLL_M, addDays, dayKey, dayNum, dayStart, fromIso, hllAdd, hllCount, hourKey, isoDay, monthStart, numDay, tzOffset, weekStart } from './util.mjs';
 
 const WD = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'], EV_LABEL = { outbound: '点击外链', download: '下载文件' };
 const div = (a, b) => b ? a / b : null, sum = a => a.reduce((x, y) => x + (y || 0), 0), md = d => `${Math.floor(d / 100) % 100}/${d % 100}`, cnd = d => `${Math.floor(d / 100) % 100}月${d % 100}日`;
@@ -39,6 +39,13 @@ export class Report {
     const c = q.get('c') !== '0'; this.wantCmp = c; this.cmpH = c && this.okH; this.cmpB = c && this.okB;
     this.F = q.getAll('f').map(x => { const [dim, op, ...v] = x.split('~'); return { dim, op, value: v.join('~') }; }).filter(f => FCOL[f.dim] && f.value).slice(0, 8); if (name && !FILTERED.has(name)) this.F = []; this.ai = new Set(catalog.aiIds); this.se = new Set(catalog.seIds);
     this.aiIn = `(${catalog.aiIds.join()})`; const m = listRaw(store.dir)[0]; this.hot = m ? monthStart(m) : now; this.notes = [];
+    if (this.R.live && this.R.days <= 30 && (!name || ['overview', 'summary', 'page', 'referrals', 'crawlers', 'crawled', 'goals'].includes(name))) {
+      this.cutoff(this.R);
+      this.cutoff(this.P);
+      // 筛选访客依赖全期明细，未筛选时只有最后一天需要明细。
+      if (m && this.P.partial.start < this.hot) this.okH = this.okB = this.cmpH = this.cmpB = false;
+      else if (m && this.F.length && this.P.t0 < this.hot) this.okH = this.cmpH = false;
+    }
   }
   S(i) { return this.s.str(i); }
   title(p) {
@@ -63,15 +70,109 @@ export class Report {
     if (f.value === '直接访问' && f.dim === 'source') return [0]; if (f.value === '未知') return [0]; return has ? like(f.value) : aliases(f.dim, f.value).map(x => this.s.find(x));
   }
   temp(name, R) {
-    if (this[name]) return name; const a = Math.max(R.t0, this.hot), b = R.t1, S = this.site.id; if (a > R.t0) this.clipped = true; const w = []; let pages = null;
-    for (const f of this.F) { const l = `(${this.ids(f).join() || -1})`, not = f.op === 'not' ? 'NOT ' : ''; if (f.dim === 'page') { const P = this.s.src('pv', a, b + 864e5); w.push(`id ${not}IN (SELECT v FROM ${P} WHERE site=${S} AND ts>=${a} AND ts<${b + 864e5} AND path IN ${l})`); if (!not) pages = l; } else w.push(`${FCOL[f.dim]} ${not}IN ${l}`); }
-    const stop = R.stop ? ` AND ts<${dayStart(R.to, this.tz) + (R.stop.dh % 100 + R.stop.frac) * 36e5}` : '';
-    this.s.db.exec(`DROP TABLE IF EXISTS temp.${name}; CREATE TEMP TABLE ${name} AS SELECT *,(ts+${this.offs(a, b)}) lt FROM ${this.s.src('visit', a, b)} WHERE site=${S} AND ts>=${a} AND ts<${b}${stop} ${w.length ? 'AND ' + w.join(' AND ') : ''};
-      DROP TABLE IF EXISTS temp.${name}p; CREATE TEMP TABLE ${name}p AS SELECT p.ts,p.v,p.u,p.path,p.eng,p.scroll,(p.ts+${this.offs(a, b).replaceAll('ts>=', 'p.ts>=')}) lt FROM ${this.s.src('pv', a, b + 864e5)} p WHERE p.site=${S} AND p.ts>=${a} AND p.ts<${b + 864e5} AND p.v IN (SELECT id FROM ${name}) ${pages ? `AND p.path IN ${pages}` : ''};`);
+    if (this[name]) return name;
+    const a = Math.max(R.t0, this.hot), b = R.t1, id = this.site.id, part = R.partial;
+    if (a > R.t0) this.clipped = true;
+    const end = part?.end ?? b + 864e5, src = this.s.src('pv', a, end);
+    const where = part?.where ?? 'WHERE site=? AND ts>=? AND ts<?', params = part?.args(a) ?? [id, a, end];
+    const stop = R.stop ? dayStart(R.to, this.tz) + (R.stop.dh % 100 + R.stop.frac) * 36e5 : b;
+    const visits = part ? this.boundedVisits(R, a) : { sql: `SELECT * FROM ${this.s.src('visit', a, b)} ${where}`, params: [id, a, stop] };
+    const w = [], values = [];
+    let pages = null;
+    for (const f of this.F) {
+      const l = `(${this.ids(f).join() || -1})`, not = f.op === 'not' ? 'NOT ' : '';
+      if (f.dim === 'page') {
+        w.push(`id ${not}IN (SELECT v FROM ${src} ${where} AND path IN ${l})`);
+        values.push(...params);
+        if (!not) pages = l;
+      } else w.push(`${FCOL[f.dim]} ${not}IN ${l}`);
+    }
+    this.s.db.exec(`DROP TABLE IF EXISTS temp.${name}; DROP TABLE IF EXISTS temp.${name}p`);
+    this.s.run(`CREATE TEMP TABLE ${name} AS SELECT *,(ts+${this.offs(a, b)}) lt FROM (${visits.sql}) WHERE ${w.join(' AND ')}`, ...visits.params, ...values);
+    const eng = part ? `CASE WHEN v IN (SELECT id FROM ${name} WHERE last>=?) THEN ${part.eng} ELSE eng END eng` : 'eng';
+    this.s.run(`CREATE TEMP TABLE ${name}p AS SELECT ts,v,u,path,${eng},scroll,(ts+${this.offs(a, b)}) lt
+      FROM ${src} ${where} AND v IN (SELECT id FROM ${name}) ${pages ? `AND path IN ${pages}` : ''}`, ...(part ? [part.recheck, part.until] : []), ...params);
     this.s.st.clear(); this[name] = true; return name;
   }
   bucket(R) { return R.unit === 'hour' ? '(lt/3600000)%24 h, 0 d' : '0 h, lt/86400000 dn'; }
   fold(rows) { for (const r of rows) if (r.dn != null) r.d = numDay(r.dn); return rows; }
+
+  /** 完整日期继续使用汇总。最后一天按站点当地时刻取 [零点, 截止时刻) 的明细。 */
+  cutoff(R) {
+    const { now, tz } = this, start = dayStart(R.to, tz), clock = (now + tzOffset(now, tz)) % 864e5;
+    const normal = R.t1 - start === 864e5;
+    // 夏令时切换日可能有重复或缺失的小时，上期按每条记录的当地时间比较。
+    const end = R.live ? now : normal ? start + clock : R.t1;
+    const wall = !R.live && !normal ? ` AND ts+${this.offs(start, R.t1)}<?` : '';
+    const where = 'WHERE site=? AND ts>=? AND ts<?' + wall;
+    const until = wall ? dayNum(R.to) * 864e5 + clock : end;
+    const elapsed = wall ? `?-(ts+${this.offs(start, R.t1)})` : '?-ts';
+    const eng = `min(eng,cast((${elapsed})/1000 AS INTEGER))`;
+    const args = (from = start) => wall ? [this.site.id, from, end, until] : [this.site.id, from, end];
+    const later = table => this.s.get(`SELECT 1 FROM ${this.s.src(table, end, R.t1)} WHERE site=? AND ts>=? AND ts<? LIMIT 1`, this.site.id, end, R.t1);
+    const human = !R.live || !!later('pv') || !!later('ev'), recheck = wall ? start : end;
+    // 访问归属开始日期，若前一天的访问持续到截止之后，连同前一天的访问一起重算。
+    const prior = addDays(R.to, -1), midnight = dayStart(prior, tz);
+    const crosses = human && R.days > 1 && midnight >= this.hot && this.s.get(
+      `SELECT 1 FROM ${this.s.src('visit', midnight, start)} WHERE site=? AND ts>=? AND ts<? AND last>=? LIMIT 1`,
+      this.site.id, midnight, start, recheck);
+    R.partial = { start, end, where, args, recheck, human, eng, until, bots: !R.live || !!later('hit'),
+      visitStart: crosses ? midnight : start, visitDay: crosses ? prior : R.to, hours: normal ? Math.floor(clock / 36e5) : 0 };
+    if (R.unit === 'hour') R.cut = hourKey(now, tz) % 100;
+  }
+
+  // 访问按开始时间归属。跨过截止时刻的访问需排除之后的翻页和事件，避免倒算跳出率。
+  boundedVisits(R, from) {
+    const { s } = this, { end, where, args, recheck } = R.partial, visit = s.src('visit', from, end);
+    const base = `SELECT * FROM ${visit} ${where}`;
+    if (!s.get(`SELECT 1 FROM ${visit} ${where} AND last>=? LIMIT 1`, ...args(from), recheck)) return { sql: base, params: args(from) };
+    const goals = this.goalActivity(R, from);
+    const cols = VISIT_COLS.map(k => k === 'conv' ? 'CASE WHEN v.last>=? THEN v.id IN (SELECT v FROM converted) ELSE v.conv END conv'
+      : ['pv', 'ev', 'eng'].includes(k) ? `coalesce(a.${k},v.${k}) ${k}` : 'v.' + k);
+    // 阅读时长只保存每页累计值，跨截止点时最多计入该页已经过的秒数。
+    const sql = `WITH visits AS (${base}), ongoing AS (SELECT id FROM visits WHERE last>=?),
+      activity AS (
+        SELECT v,1 pv,${R.partial.eng} eng FROM ${s.src('pv', from, end)} ${where} AND v IN ongoing
+        UNION ALL SELECT v,0,0 FROM ${s.src('ev', from, end)} ${where} AND v IN ongoing
+      ), counts AS (SELECT v,sum(pv) pv,sum(1-pv) ev,sum(eng) eng FROM activity GROUP BY v),
+      converted AS (SELECT v FROM (${goals.sql}) WHERE v IN ongoing)
+      SELECT ${cols.join()} FROM visits v LEFT JOIN counts a ON v.id=a.v`;
+    return { sql, params: [...args(from), recheck, R.partial.until, ...args(from), ...args(from), ...goals.params, recheck] };
+  }
+
+  partialHuman(R, rows) {
+    const { s } = this, { start, end, where, args } = R.partial;
+    const hour = R.unit === 'hour' ? `(ts+${this.offs(start, end)})/3600000%24` : '0';
+    const bucket = Array.from({ length: R.unit === 'hour' ? 24 : 1 }, (_, h) => ({
+      d: R.to, h, dh: R.to * 100 + h, pv: 0, nuv: 0, uv: 0, visits: 0, bounces: 0, eng: 0, conv: 0, aiv: 0, fresh: 0
+    }));
+    const { visitStart, visitDay } = R.partial;
+    const visits = this.boundedVisits(R, visitStart);
+    const group = visitDay === R.to ? hour : 'CASE WHEN ts<? THEN -1 ELSE 0 END';
+    const params = visitDay === R.to ? [] : [start];
+    for (const x of s.all(`SELECT ${group} h,count(*) visits,sum(pv<=1 AND ev=0) bounces,sum(eng) eng,
+        sum(conv) conv,sum(ch=?) aiv,sum(fresh) fresh FROM (${visits.sql}) GROUP BY 1`, ...params, CH.ai, ...visits.params)) {
+      if (x.h >= 0) Object.assign(bucket[x.h], x);
+      else {
+        const before = rows.filter(r => r.d === visitDay);
+        for (const row of before) Object.assign(row, { visits: 0, bounces: 0, eng: 0, conv: 0, aiv: 0, fresh: 0 });
+        if (before.length) Object.assign(before[0], x, { h: before[0].h });
+      }
+    }
+    // 按浏览和事件的实际时间去重，包含跨午夜的访问。只将截止前的访客并入跨天草图。
+    const reg = this.site.opt.persist && R.days > 1 ? new Uint8Array(HLL_M) : null;
+    const people = s.q(`SELECT u,${hour} h,sum(page) pv FROM (
+      SELECT u,ts,1 page FROM ${s.src('pv', start, end)} ${where}
+      UNION ALL SELECT u,ts,0 page FROM ${s.src('ev', start, end)} ${where}
+    ) GROUP BY 1,2 ORDER BY 1,2`);
+    let last;
+    for (const { u, h, pv } of people.iterate(...args(), ...args())) {
+      const b = bucket[h]; b.pv += pv; b.uv++;
+      if (last !== u) { b.nuv++; if (reg) hllAdd(reg, u); last = u; }
+    }
+    rows.push(...bucket);
+    return reg;
+  }
 
   /* —— 人类：按时间 —— */
   human(R) {
@@ -80,14 +181,19 @@ export class Report {
       const t = this.temp(R === this.R ? 'fv' : 'fp', R), g = this.bucket(R), a = this.fold(this.s.all(`SELECT ${g},count(*) visits,count(DISTINCT u) uv,sum(pv<=1 AND ev=0) bounces,sum(eng) eng,sum(conv) conv,sum(ch=2) aiv FROM ${t} GROUP BY 1,2`)), p = this.fold(this.s.all(`SELECT ${g},count(*) pv FROM ${t}p GROUP BY 1,2`)), T = this.s.get(`SELECT count(*) visits,count(DISTINCT u) uv,sum(pv<=1 AND ev=0) bounces,sum(eng) eng,sum(conv) conv,sum(ch=2) aiv FROM ${t}`);
       const pf = this.F.some(f => f.dim === 'page'); if (pf) T.eng = this.s.get(`SELECT sum(eng) e FROM ${t}p`).e; return { rows: a, pvRows: p, tot: { ...T, pv: this.s.get(`SELECT count(*) n FROM ${t}p`).n } };
     }
-    const rows = this.s.all('SELECT dh,pv,uv,nuv,visits,bounces,eng,conv,aiv,fresh FROM h_human WHERE site=? AND dh BETWEEN ? AND ?', id, R.from * 100, R.to * 100 + 23).map(r => ({ ...r, d: Math.floor(r.dh / 100), h: r.dh % 100 }));
-    const tot = { pv: 0, uv: 0, visits: 0, bounces: 0, eng: 0, conv: 0, aiv: 0, fresh: 0 }; for (const r of rows) { const w = !R.stop || r.dh < R.stop.dh ? 1 : r.dh === R.stop.dh ? R.stop.frac : 0; for (const k in tot) tot[k] += (k === 'uv' ? r.nuv : r[k]) * w; } for (const k in tot) tot[k] = Math.round(tot[k]);
-    if (this.site.opt.persist && R.days > 1) tot.uv = this.dedupe(R, rows, tot.uv);
+    const partial = R.partial?.human, stop = R.partial ? null : R.stop;
+    const rows = this.s.all('SELECT dh,pv,uv,nuv,visits,bounces,eng,conv,aiv,fresh FROM h_human WHERE site=? AND dh BETWEEN ? AND ?', id, R.from * 100, R.to * 100 + (partial ? -1 : 23)).map(r => ({ ...r, d: Math.floor(r.dh / 100), h: r.dh % 100 }));
+    const reg = partial ? this.partialHuman(R, rows) : null;
+    const tot = { pv: 0, uv: 0, visits: 0, bounces: 0, eng: 0, conv: 0, aiv: 0, fresh: 0 }; for (const r of rows) { const w = !stop || r.dh < stop.dh ? 1 : r.dh === stop.dh ? stop.frac : 0; for (const k in tot) tot[k] += (k === 'uv' ? r.nuv : r[k]) * w; } for (const k in tot) tot[k] = Math.round(tot[k]);
+    if (this.site.opt.persist && R.days > 1) tot.uv = this.dedupe(R, rows, tot.uv, reg);
     for (const r of rows) r.uv = R.unit === 'hour' ? r.uv : r.nuv; return { rows, pvRows: rows, tot };
   }
   /** 访客标识模式：合并每日去重草图；没有草图的日期仍按天相加 */
-  dedupe(R, rows, naive) {
-    const reg = new Uint8Array(HLL_M), have = new Set(), last = R.stop ? R.to : 0; let before = 0; for (const x of this.s.q('SELECT day,reg FROM hll WHERE site=? AND day BETWEEN ? AND ? ORDER BY day').iterate(this.site.id, R.from, R.to)) { have.add(x.day); if (x.day === last) before = hllCount(reg); for (let i = 0; i < HLL_M; i++) if (x.reg[i] > reg[i]) reg[i] = x.reg[i]; }
+  dedupe(R, rows, naive, tail) {
+    const reg = tail || new Uint8Array(HLL_M), have = new Set(), last = !tail && R.stop ? R.to : 0;
+    if (tail) have.add(R.to);
+    let before = 0;
+    for (const x of this.s.q('SELECT day,reg FROM hll WHERE site=? AND day BETWEEN ? AND ? ORDER BY day').iterate(this.site.id, R.from, tail ? addDays(R.to, -1) : R.to)) { have.add(x.day); if (x.day === last) before = hllCount(reg); for (let i = 0; i < HLL_M; i++) if (x.reg[i] > reg[i]) reg[i] = x.reg[i]; }
     if (!have.size) return naive; let rest = 0; for (const r of rows) if (!have.has(r.d)) rest += r.nuv; let n = hllCount(reg);
     if (have.has(last)) { let all = 0, part = 0; for (const r of rows) if (r.d === last) { all += r.nuv; part += r.nuv * (r.dh < R.stop.dh ? 1 : r.dh === R.stop.dh ? R.stop.frac : 0); } n = before + (n - before) * (all ? part / all : 0); } // 上期最后一天只算到同一时刻
     return Math.min(naive, Math.round(n + rest));
@@ -116,14 +222,44 @@ export class Report {
   /* —— 机器人 —— */
   bots(R) {
     const C = ['hits', 'bytes', 'ok', 'redir', 'e4', 'e5', 'vok', 'vfake', 'vweak', 'vnone'], hour = R.unit === 'hour', W = 'FROM h_bot WHERE site=? AND dh BETWEEN ? AND ?', m = new Map(), sums = w => C.map(c => `sum(${c}${w}) ${c}`).join();
-    const rows = this.s.all(`SELECT dh/100 d,${hour ? 'dh%100' : '0'} h,bot,${sums('')},max(last) last ${W} GROUP BY 1,2,3`, this.site.id, R.from * 100, R.to * 100 + 23); // 按天汇总交给 SQLite，避免逐小时搬运
-    const src = R.stop ? this.s.all(`SELECT bot,${sums(`*(CASE WHEN dh=${R.stop.dh} THEN ${R.stop.frac} ELSE 1 END)`)},max(last) last ${W} GROUP BY bot`, this.site.id, R.from * 100, R.stop.dh) : rows;
+    const part = R.partial?.bots ? R.partial : null;
+    const rows = this.s.all(`SELECT dh/100 d,${hour ? 'dh%100' : '0'} h,bot,${sums('')},max(last) last ${W} GROUP BY 1,2,3`,
+      this.site.id, R.from * 100, R.to * 100 + (part ? part.hours - 1 : 23));
+    if (part) {
+      // 完整小时读汇总，末小时按请求时间计算。夏令时切换日按本地小时重新分组。
+      const from = part.start + part.hours * 36e5;
+      const h = hour ? `(ts+${this.offs(from, part.end)})/3600000%24` : '0';
+      rows.push(...this.s.all(`SELECT ? d,${h} h,bot,count(*) hits,sum(bytes) bytes,max(ts) last,
+        sum(st<300) ok,sum(st>=300 AND st<400) redir,sum(st>=400 AND st<500) e4,sum(st>=500) e5,
+        sum(ver=1) vok,sum(ver=2) vfake,sum(ver=3) vweak,sum(ver=0) vnone
+        FROM ${this.s.src('hit', from, part.end)} ${part.where} GROUP BY 2,3`, R.to, ...part.args(from)));
+    }
+    const src = R.stop && !part ? this.s.all(`SELECT bot,${sums(`*(CASE WHEN dh=${R.stop.dh} THEN ${R.stop.frac} ELSE 1 END)`)},max(last) last ${W} GROUP BY bot`, this.site.id, R.from * 100, R.stop.dh) : rows;
     for (const r of src) { let x = m.get(r.bot); if (!x) m.set(r.bot, x = { id: r.bot, last: 0, ...Object.fromEntries(C.map(c => [c, 0])) }); for (const c of C) x[c] += r[c]; x.last = Math.max(x.last, r.last); }
     for (const x of m.values()) for (const c of C) x[c] = Math.round(x[c]); return { rows, by: m, group: b => this.ai.has(b) ? 'ai' : this.se.has(b) ? 'search' : 'other', ai: [...m.values()].filter(x => this.ai.has(x.id) && x.hits) };
   }
   /** 星期 × 小时的 AI 抓取次数 */
   aiHeat(R) { const g = Array.from({ length: 7 }, () => Array(24).fill(0)); for (const r of this.s.all(`SELECT dh,sum(hits) n FROM h_bot WHERE site=? AND dh BETWEEN ? AND ? AND bot IN ${this.aiIn} GROUP BY dh`, this.site.id, R.from * 100, R.to * 100 + 23)) g[(dayNum(Math.floor(r.dh / 100)) + 3) % 7][r.dh % 100] += r.n; return g; }
-  aiPages(R) { return this.s.get(`SELECT count(DISTINCT path) n FROM d_bpage WHERE site=? AND day BETWEEN ? AND ? AND bot IN ${this.aiIn} AND hits>errs`, this.site.id, R.from, R.to).n; }
+  aiPages(R) {
+    const part = R.partial?.bots ? R.partial : null;
+    const paths = `SELECT path FROM d_bpage WHERE site=? AND day BETWEEN ? AND ? AND bot IN ${this.aiIn} AND hits>errs`;
+    const params = [this.site.id, R.from, part ? addDays(R.to, -1) : R.to];
+    if (!part) return this.s.get(`SELECT count(DISTINCT path) n FROM (${paths})`, ...params).n;
+    return this.s.get(`SELECT count(*) n FROM (${paths} UNION SELECT path FROM ${this.s.src('hit', part.start, part.end)}
+      ${part.where} AND bot IN ${this.aiIn} AND st<400)`, ...params, ...part.args()).n;
+  }
+  aiForPages(R, paths) {
+    const part = R.partial?.bots || R.unit === 'hour' ? R.partial : null;
+    const filter = `bot IN ${this.aiIn} AND path IN (${paths.join() || -1})`;
+    const rows = this.s.all(`SELECT day d,0 h,sum(hits) v FROM d_bpage WHERE site=? AND day BETWEEN ? AND ? AND ${filter} GROUP BY day`,
+      this.site.id, R.from, part ? addDays(R.to, -1) : R.to);
+    if (part) {
+      const h = R.unit === 'hour' ? `(ts+${this.offs(part.start, part.end)})/3600000%24` : '0';
+      rows.push(...this.s.all(`SELECT ? d,${h} h,count(*) v FROM ${this.s.src('hit', part.start, part.end)}
+        ${part.where} AND ${filter} GROUP BY 2`, R.to, ...part.args()));
+    }
+    return rows;
+  }
   connected() { return !!(this.s.get('SELECT 1 FROM h_bot WHERE site=? LIMIT 1', this.site.id) || this.s.get("SELECT 1 FROM source WHERE site=? AND kind<>'ended' LIMIT 1", this.site.id)); }
   aiByPath(R, limit = 1000) { return this.s.all(`SELECT path,sum(hits) hits,sum(errs) errs,max(last) last FROM d_bpage WHERE site=? AND day BETWEEN ? AND ? AND bot IN ${this.aiIn} GROUP BY path ORDER BY hits DESC LIMIT ${limit}`, this.site.id, R.from, R.to); }
   crawlByVendor(b) { const m = new Map(); for (const x of b.ai) { const v = this.cat.get(x.id).vid || 'custom'; m.set(v, (m.get(v) || 0) + x.hits); } return m; }
@@ -133,68 +269,22 @@ export class Report {
   }
 
   /* —— 各页面 —— */
-  /** 首页和今日概览共用。两个自然日均按站点当地钟点截止，区间左闭右开。 */
-  dayMetrics(day) {
-    const { s, tz, now } = this, id = this.site.id, today = day === this.R.to;
-    const start = dayStart(day, tz), next = dayStart(addDays(day, 1), tz);
-    const clock = (now + tzOffset(now, tz)) % 864e5;
-    const normal = next - start === 864e5;
-    // 夏令时切换日可能有重复或缺失的小时，昨日按每条记录的当地时间比较。
-    const end = today ? now : normal ? start + clock : next;
-    const local = !today && !normal ? ` AND ts+${this.offs(start, next)}<?` : '';
-    const args = from => local ? [id, from, end, dayNum(day) * 864e5 + clock] : [id, from, end];
-    const where = 'WHERE site=? AND ts>=? AND ts<?' + local;
-    const result = { uv: null, pv: null, ai: null, aiRef: null };
-    if (today || this.firstH <= day) {
-      const pv = s.src('pv', start, next), ev = s.src('ev', start, next);
-      // 借助站点和时间索引判断是否有截止后的记录。通常今天可以直接复用汇总。
-      const later = table => s.get(`SELECT 1 FROM ${table} WHERE site=? AND ts>=? AND ts<? LIMIT 1`, id, end, next);
-      if (!local && !later(pv) && !later(ev)) {
-        const all = s.get('SELECT sum(nuv) uv, sum(pv) pv, sum(aiv) aiRef FROM h_human WHERE site=? AND dh BETWEEN ? AND ?', id, day * 100, day * 100 + 23);
-        result.uv = all.uv ?? 0;
-        result.pv = all.pv ?? 0;
-        result.aiRef = all.aiRef ?? 0;
-      } else {
-        // 按浏览和事件发生时间做日内去重，跨午夜的访问也能计入当天访客。
-        const counts = s.get(`SELECT count(DISTINCT u) uv, count(page) pv FROM (
-          SELECT u,1 page FROM ${pv} ${where} UNION ALL SELECT u,NULL page FROM ${ev} ${where}
-        )`, ...args(start), ...args(start));
-        result.uv = counts.uv;
-        result.pv = counts.pv;
-        result.aiRef = s.get(`SELECT count(*) n FROM ${s.src('visit', start, end)} ${where} AND ch=?`, ...args(start), CH.ai).n;
-      }
-    }
-    if (today || this.firstB <= day) {
-      // 抓取量大，完整小时复用汇总，仅扫描截止小时的抓取明细。
-      const hours = normal ? Math.floor(clock / 36e5) : 0, from = start + hours * 36e5;
-      const full = s.get(`SELECT coalesce(sum(hits),0) n FROM h_bot WHERE site=? AND dh>=? AND dh<? AND bot IN ${this.aiIn}`, id, day * 100, day * 100 + hours);
-      result.ai = full.n + s.get(`SELECT count(*) n FROM ${s.src('hit', from, end)} ${where} AND bot IN ${this.aiIn}`, ...args(from)).n;
-    }
-    return result;
-  }
-
   overview() {
     const { R, P } = this, h = this.human(R), p = this.human(P), b = this.bots(R), pb = this.bots(P), S = (rows, X, k) => this.fill(rows, X, k, r => r[k]), kv = (v, q) => ({ v, p: this.cmpH ? q : null }), kb = (v, q) => ({ v, p: this.cmpB ? q : null }), H = f => this.cmpH ? f() : null;
     const A = X => sum(X.ai.map(x => x.hits)), G = (B, X, g) => this.fill(B.rows.filter(r => B.group(r.bot) === g), X, 'hits', r => r.hits), pf = this.F.some(f => f.dim === 'page' && f.op !== 'not');
     let ai = A(b), aiP = A(pb), aiS = G(b, R, 'ai'), aiSP = G(pb, P, 'ai');
-    if (R.live && R.days === 1 && !this.F.length) {
-      const current = this.dayMetrics(R.to);
-      Object.assign(h.tot, { uv: current.uv, pv: current.pv, aiv: current.aiRef });
-      ai = current.ai;
-      if (this.wantCmp) {
-        const previous = this.dayMetrics(P.to);
-        Object.assign(p.tot, { uv: previous.uv, pv: previous.pv, aiv: previous.aiRef });
-        aiP = previous.ai;
-      }
+    if (pf) {
+      const paths = this.F.filter(f => f.dim === 'page' && f.op !== 'not').flatMap(f => this.ids(f));
+      const x = this.aiForPages(R, paths), y = this.aiForPages(P, paths);
+      aiS = this.fill(x, R); aiSP = this.fill(y, P); ai = sum(x.map(r => r.v)); aiP = sum(y.map(r => r.v));
     }
-    if (pf) { const l = `(${this.F.filter(f => f.dim === 'page' && f.op !== 'not').flatMap(f => this.ids(f)).join() || -1})`, q = X => this.s.all(`SELECT day d,0 h,sum(hits) v FROM d_bpage WHERE site=? AND day BETWEEN ? AND ? AND bot IN ${this.aiIn} AND path IN ${l} GROUP BY day`, this.site.id, X.from, X.to), x = q(R), y = q(P); aiS = this.fill(x, R); aiSP = this.fill(y, P); ai = sum(x.map(r => r.v)); aiP = sum(y.map(r => r.v)); }
     const eng = t => this.site.opt.humanFromLog ? null : div(t.eng, t.visits), plats = this.platforms(R, b), mc = Math.max(1, ...plats.map(x => x.crawl)), mr = Math.max(1, ...plats.map(x => x.ref));
     const setup = this.setup(h, b); if (this.F.length) { setup.unshift({ text: `筛选作用于人类访客${pf ? '；AI 抓取只按页面筛选' : '，AI 抓取显示的是全部数据'}` }); if (this.clipped) setup.unshift({ text: '筛选依赖逐条明细，所选时间超出了明细保留范围，只计算了仍保留的部分' }); }
     const pages = this.pagesHuman(R, 60), aiBy = new Map(this.aiByPath(R).map(r => [r.path, r.hits])), hu = h.rows, grid = () => Array.from({ length: 7 }, () => Array(24).fill(0)), hg = grid(), ag = this.aiHeat(R), wd = d => (dayNum(d) + 3) % 7;
     if (this.F.length) for (const r of this.s.all('SELECT (lt/86400000+3)%7 w,(lt/3600000)%24 h,count(*) n FROM fvp GROUP BY 1,2')) hg[r.w][r.h] = r.n; else for (const r of hu) hg[wd(r.d)][r.h] += r.pv;
     const chans = this.channels(R), regions = this.named(this.dim('region', R, { limit: 400 })).filter(r => PROVINCES.has(r.name)), countries = this.named(this.dim('country', R)).filter(r => r.name !== CHINA && r.name !== '未知');
     return {
-      kpi: { uv: kv(h.tot.uv, p.tot.uv), pv: kv(h.tot.pv, p.tot.pv), visits: kv(h.tot.visits, p.tot.visits), bounce: kv(div(h.tot.bounces, h.tot.visits), div(p.tot.bounces, p.tot.visits)), eng: kv(eng(h.tot), eng(p.tot)), ai: kb(ai, aiP), aiRef: kv(h.tot.aiv || 0, p.tot.aiv || 0), aiPages: kb(this.aiPages(R), R.live && R.unit === 'hour' ? null : this.aiPages(P)), ratio: kb(div(ai, h.tot.aiv), this.okH ? div(aiP, p.tot.aiv) : null) },
+      kpi: { uv: kv(h.tot.uv, p.tot.uv), pv: kv(h.tot.pv, p.tot.pv), visits: kv(h.tot.visits, p.tot.visits), bounce: kv(div(h.tot.bounces, h.tot.visits), div(p.tot.bounces, p.tot.visits)), eng: kv(eng(h.tot), eng(p.tot)), ai: kb(ai, aiP), aiRef: kv(h.tot.aiv || 0, p.tot.aiv || 0), aiPages: kb(this.aiPages(R), this.cmpB ? this.aiPages(P) : null), ratio: kb(div(ai, h.tot.aiv), this.okH ? div(aiP, p.tot.aiv) : null) },
       uvNote: this.site.opt.persist ? (R.days > 1 ? '跨天去重，误差约 ±2%' : '当天去重') : R.days > 1 ? '按天去重后相加；开启访客标识后可跨天去重' : '当天去重',
       series: { labels: R.labels, full: R.full, uv: S(h.rows, R, 'uv'), pv: S(h.pvRows, R, 'pv'), visits: S(h.rows, R, 'visits'), ai: aiS, search: G(b, R, 'search'), other: G(b, R, 'other'), aiRef: S(h.rows, R, 'aiv'), prev: this.cmpH || this.cmpB ? { uv: H(() => S(p.rows, P, 'uv')), pv: H(() => S(p.pvRows, P, 'pv')), visits: H(() => S(p.rows, P, 'visits')), ai: this.cmpB ? aiSP : null, aiRef: H(() => S(p.rows, P, 'aiv')) } : null },
       platforms: plats.map(({ r, ...x }) => x).sort((x, y) => y.crawl / mc + y.ref / mr - x.crawl / mc - x.ref / mr).slice(0, 12), pages: pages.slice(0, 8).map(r => ({ path: this.S(r.path), title: this.title(r.path), pv: r.pv, ai: aiBy.get(r.path) || 0 })),
@@ -226,11 +316,17 @@ export class Report {
     const cov = this.s.get(`SELECT count(*) n FROM sitemap m WHERE m.site=? AND m.path IN (SELECT path FROM d_bpage WHERE site=? AND day BETWEEN ? AND ? AND bot IN ${this.aiIn} AND hits>errs)`, id, id, R.from, R.to).n, W = `FROM sitemap m WHERE m.site=? AND m.path NOT IN (SELECT path FROM d_bpage WHERE site=? AND bot IN ${this.aiIn})`;
     return { count: n, covered: cov, never: this.s.get(`SELECT count(*) n ${W}`, id, id).n, list: () => this.s.all(`SELECT m.path,(SELECT sum(pv) FROM d_page p WHERE p.site=m.site AND p.path=m.path AND p.day BETWEEN ? AND ?) pv ${W} ORDER BY pv DESC LIMIT 200`, R.from, R.to, id, id).map(r => ({ path: this.S(r.path), title: this.title(r.path), pv: r.pv || 0 })), at: this.s.kv('sitemap:' + id)?.at || null };
   }
+  pageViews(R, path) {
+    const part = R.partial?.human ? R.partial : null;
+    const all = this.s.get('SELECT sum(pv) n FROM d_page WHERE site=? AND path=? AND day BETWEEN ? AND ?',
+      this.site.id, path, R.from, part ? addDays(R.to, -1) : R.to).n || 0;
+    return part ? all + this.s.get(`SELECT count(*) n FROM ${this.s.src('pv', part.start, part.end)} ${part.where} AND path=?`, ...part.args(), path).n : all;
+  }
   page() {
-    const path = this.q.get('path') || '/', id = this.site.id, k = this.s.find(path), { R, P } = this, g = X => this.s.get('SELECT sum(pv) pv,sum(eng) eng,sum(airef) airef FROM d_page WHERE site=? AND path=? AND day BETWEEN ? AND ?', id, k, X.from, X.to), c = X => this.s.all(`SELECT bot,sum(hits) n FROM d_bpage WHERE site=? AND path=? AND day BETWEEN ? AND ? AND bot IN ${this.aiIn} GROUP BY bot ORDER BY n DESC`, id, k, X.from, X.to), a = g(R), b = g(P), x = c(R), y = c(P), H = R.unit === 'hour' && R.t0 >= this.hot, L = `(ts+${this.offs(R.t0, R.t1)})/3600000%24 h`;
+    const path = this.q.get('path') || '/', id = this.site.id, k = this.s.find(path), { R, P } = this, g = X => this.s.get('SELECT sum(pv) pv,sum(eng) eng,sum(airef) airef FROM d_page WHERE site=? AND path=? AND day BETWEEN ? AND ?', id, k, X.from, X.to), c = X => this.s.all(`SELECT bot,sum(hits) n FROM d_bpage WHERE site=? AND path=? AND day BETWEEN ? AND ? AND bot IN ${this.aiIn} GROUP BY bot ORDER BY n DESC`, id, k, X.from, X.to), a = g(R), x = c(R), H = R.unit === 'hour' && R.t0 >= this.hot, L = `(ts+${this.offs(R.t0, R.t1)})/3600000%24 h`;
     const hs = H ? this.s.all(`SELECT ${L},count(*) v FROM ${this.s.src('pv', R.t0, R.t1)} WHERE site=? AND ts>=? AND ts<? AND path=? GROUP BY 1`, id, R.t0, R.t1, k) : this.s.all('SELECT day d,0 h,pv v FROM d_page WHERE site=? AND path=? AND day BETWEEN ? AND ?', id, k, R.from, R.to), as = H ? this.s.all(`SELECT ${L},count(*) v FROM ${this.s.src('hit', R.t0, R.t1)} WHERE site=? AND ts>=? AND ts<? AND path=? AND bot IN ${this.aiIn} GROUP BY 1`, id, R.t0, R.t1, k) : this.s.all(`SELECT day d,0 h,sum(hits) v FROM d_bpage WHERE site=? AND path=? AND day BETWEEN ? AND ? AND bot IN ${this.aiIn} GROUP BY day`, id, k, R.from, R.to);
     const a0 = Math.max(R.t0, this.hot), src = this.s.all(`SELECT src,count(*) n FROM ${this.s.src('visit', a0, R.t1)} WHERE site=? AND ts>=? AND ts<? AND entry=? GROUP BY src ORDER BY n DESC LIMIT 8`, id, a0, R.t1, k).map(r => ({ name: this.S(r.src >> 3) || '直接访问', n: r.n }));
-    return { title: this.title(k), url: `https://${this.site.domains[0]}${path}`, pv: a.pv || 0, pvPrev: this.cmpH ? b.pv || 0 : null, eng: div(a.eng, a.pv), ai: sum(x.map(r => r.n)), aiPrev: this.cmpB ? sum(y.map(r => r.n)) : null, aiRef: a.airef || 0, series: { labels: R.labels, full: R.full, pv: this.fill(hs, R), ai: this.fill(as, R) }, sources: src, bots: x.slice(0, 10).map(r => ({ name: this.cat.get(r.bot).name, n: r.n })) };
+    return { title: this.title(k), url: `https://${this.site.domains[0]}${path}`, pv: R.partial?.human ? this.pageViews(R, k) : a.pv || 0, pvPrev: this.cmpH ? this.pageViews(P, k) : null, eng: div(a.eng, a.pv), ai: R.partial?.bots ? sum(this.aiForPages(R, [k]).map(r => r.v)) : sum(x.map(r => r.n)), aiPrev: this.cmpB ? sum(this.aiForPages(P, [k]).map(r => r.v)) : null, aiRef: a.airef || 0, series: { labels: R.labels, full: R.full, pv: this.fill(hs, R), ai: this.fill(as, R) }, sources: src, bots: x.slice(0, 10).map(r => ({ name: this.cat.get(r.bot).name, n: r.n })) };
   }
   sources() {
     const { R } = this, rows = this.sourceRows(R).map(({ k, ...r }) => r), by = c => rows.filter(r => r.channel === c), ch = this.channels(R), cs = this.dimSeries('channel', R), u = d => this.named(this.dim(d, R, { limit: 50 })).map(({ k, ...r }) => r);
@@ -273,8 +369,33 @@ export class Report {
     const { R } = this, g = (d, l = 60) => this.named(this.dim(d, R, { limit: l })).sort((a, b) => b.uv - a.uv).map(r => ({ name: r.name, uv: r.uv })), region = !!this.q.get('_geo'), city = g('city', 2000).filter(r => r.name !== '未知' && r.name[0] !== '(');
     return { geo: { region }, countries: g('country', 300), regions: g('region', 400).filter(r => PROVINCES.has(r.name)), cities: city.filter(r => isDomesticCity(r.name)), abroad: city.filter(r => !isDomesticCity(r.name)).slice(0, 200), browsers: g('browser'), os: g('os'), devices: g('device'), screens: g('screen', 30), langs: g('lang') };
   }
+  // 目标按访问开始日期归属，达成目标的浏览或事件也必须发生在截止之前。
+  goalActivity(R, from) {
+    const { where, args, end } = R.partial;
+    const sql = `SELECT g.id goal,x.v FROM (
+      SELECT v,path k,'path' kind FROM ${this.s.src('pv', from, end)} ${where}
+      UNION ALL SELECT v,name,'event' FROM ${this.s.src('ev', from, end)} ${where}
+    ) x JOIN dict d ON d.id=x.k JOIN goal g ON g.site=? AND g.type=x.kind
+    WHERE CASE WHEN g.type='event' THEN d.s=g.match ELSE d.s GLOB replace(replace(g.match,'[','[[]'),'?','[?]') END`;
+    return { sql, params: [...args(from), ...args(from), this.site.id] };
+  }
+  goalCounts(R) {
+    const part = R.partial?.human ? R.partial : null;
+    const rows = this.s.all('SELECT goal,sum(hits) hits,sum(visits) visits FROM d_goal WHERE site=? AND day BETWEEN ? AND ? GROUP BY goal',
+      this.site.id, R.from, part ? addDays(part.visitDay, -1) : R.to);
+    const totals = new Map(rows.map(r => [r.goal, r]));
+    if (part) {
+      const { sql, params } = this.goalActivity(R, part.visitStart);
+      for (const r of this.s.all(`SELECT goal,count(*) hits,count(DISTINCT v) visits FROM (${sql})
+        WHERE v IN (SELECT id FROM ${this.s.src('visit', part.visitStart, part.end)} ${part.where}) GROUP BY goal`, ...params, ...part.args(part.visitStart))) {
+        const a = totals.get(r.goal);
+        if (a) { a.visits += r.visits; a.hits += r.hits; } else totals.set(r.goal, r);
+      }
+    }
+    return totals;
+  }
   goals() {
-    const { R, P } = this, id = this.site.id, h = this.human(R), p = this.human(P), g = X => new Map(this.s.all('SELECT goal,sum(hits) hits,sum(visits) visits FROM d_goal WHERE site=? AND day BETWEEN ? AND ? GROUP BY goal', id, X.from, X.to).map(r => [r.goal, r])), a = g(R), b = g(P), C = (x, X) => this.fill(x.rows, X, 'conv', r => r.conv);
+    const { R, P } = this, id = this.site.id, h = this.human(R), p = this.human(P), a = this.goalCounts(R), b = this.goalCounts(P), C = (x, X) => this.fill(x.rows, X, 'conv', r => r.conv);
     return { visits: h.tot.visits, goals: this.s.all('SELECT id,name,type,match FROM goal WHERE site=? ORDER BY id', id).map(x => ({ ...x, hits: a.get(x.id)?.hits || 0, visits: a.get(x.id)?.visits || 0, prev: this.cmpH ? b.get(x.id)?.visits || 0 : null })), series: { labels: R.labels, full: R.full, conv: C(h, R), prev: this.cmpH ? C(p, P) : null }, channels: this.channels(R).map(c => ({ key: c.key, visits: c.visits, conv: c.conv })), funnels: this.s.all('SELECT id,name,steps FROM funnel WHERE site=? ORDER BY id', id).map(f => this.funnel(f)),
       events: this.s.all('SELECT name,sum(hits) hits,sum(uv) uv FROM d_event WHERE site=? AND day BETWEEN ? AND ? GROUP BY name ORDER BY hits DESC LIMIT 60', id, R.from, R.to).map(r => ({ name: this.S(r.name), label: EV_LABEL[this.S(r.name)] || '', hits: r.hits, uv: r.uv })), props: this.s.all('SELECT name,prop,val,sum(hits) hits FROM d_prop WHERE site=? AND day BETWEEN ? AND ? GROUP BY 1,2,3 ORDER BY hits DESC LIMIT 60', id, R.from, R.to).map(r => ({ event: this.S(r.name), prop: this.S(r.prop), value: this.S(r.val), hits: r.hits })) };
   }
@@ -305,10 +426,17 @@ export class Report {
     const d = this.q.get('dim'), F = this.F; this.F = []; let v = []; if (d === 'channel') v = Object.values(CH_NAME); else if (d === 'aiplat') v = this.sourceRows(this.R).filter(r => r.channel === 'ai').map(r => r.name); else if (d === 'page' || d === 'entry') v = this.pagesHuman(this.R, 100).filter(r => d === 'page' || r.entries).map(r => this.S(r.path)); else if (d === 'source') v = this.sourceRows(this.R).map(r => r.name); else if (DIM[d]) v = this.named(this.dim(d, this.R, { limit: 100 })).map(r => r.name); this.F = F; return { values: [...new Set(v)].slice(0, 100) };
   }
 
+  crawlerBytes(R, bytes) {
+    // 静态资源仅存小时汇总。截止小时有消耗且尚未结束时，不用整小时字节数计算涨跌。
+    const stop = R.partial && R.stop;
+    if (stop?.frac && this.s.get(`SELECT 1 FROM h_asset WHERE site=? AND dh=? AND bot IN ${this.aiIn} AND bytes>0 LIMIT 1`, this.site.id, stop.dh)) return null;
+    const last = stop ? stop.dh - 1 : R.stop?.dh ?? R.to * 100 + 23;
+    return bytes + (this.s.get(`SELECT sum(bytes) n FROM h_asset WHERE site=? AND dh BETWEEN ? AND ? AND bot IN ${this.aiIn}`, this.site.id, R.from * 100, last).n || 0);
+  }
   crawlers() {
-    const { R, P } = this; if (!this.connected()) return { connected: false }; const b = this.bots(R), pb = this.bots(P), id = this.site.id, T = (X, k) => sum(X.ai.map(x => x[k])), kv = (v, p) => ({ v, p: this.cmpB ? p : null }), hit = T(b, 'hits'), ph = T(pb, 'hits'), as = X => this.s.get(`SELECT sum(bytes) n FROM h_asset WHERE site=? AND dh BETWEEN ? AND ? AND bot IN ${this.aiIn}`, id, X.from * 100, X.stop ? X.stop.dh : X.to * 100 + 23).n || 0;
+    const { R, P } = this; if (!this.connected()) return { connected: false }; const b = this.bots(R), pb = this.bots(P), id = this.site.id, T = (X, k) => sum(X.ai.map(x => x[k])), kv = (v, p) => ({ v, p: this.cmpB ? p : null }), hit = T(b, 'hits'), ph = T(pb, 'hits');
     const pages = new Map(this.s.all('SELECT bot,count(DISTINCT path) n FROM d_bpage WHERE site=? AND day BETWEEN ? AND ? AND hits>errs GROUP BY bot', id, R.from, R.to).map(r => [r.bot, r.n])), ps = {}, pt = {}; for (const p of AI_PURPOSES) { const rs = b.rows.filter(r => this.ai.has(r.bot) && this.cat.get(r.bot).purpose === p); ps[p] = this.fill(rs, R, 0, r => r.hits).map(v => v || 0); pt[p] = sum(rs.map(r => r.hits)); }
-    return { connected: true, kpi: { hits: kv(hit, ph), bots: kv(b.ai.length, pb.ai.length), pages: kv(this.aiPages(R), R.live && R.unit === 'hour' ? null : this.aiPages(P)), err: kv(div(T(b, 'e4') + T(b, 'e5'), hit), div(T(pb, 'e4') + T(pb, 'e5'), ph)), verified: kv(div(T(b, 'vok'), hit), div(T(pb, 'vok'), ph)), bytes: kv(T(b, 'bytes') + as(R), T(pb, 'bytes') + as(P)) }, series: { labels: R.labels, full: R.full, purposes: ps }, purposes: pt,
+    return { connected: true, kpi: { hits: kv(hit, ph), bots: kv(b.ai.length, pb.ai.length), pages: kv(this.aiPages(R), this.cmpB ? this.aiPages(P) : null), err: kv(div(T(b, 'e4') + T(b, 'e5'), hit), div(T(pb, 'e4') + T(pb, 'e5'), ph)), verified: kv(div(T(b, 'vok'), hit), div(T(pb, 'vok'), ph)), bytes: kv(this.crawlerBytes(R, T(b, 'bytes')), this.crawlerBytes(P, T(pb, 'bytes'))) }, series: { labels: R.labels, full: R.full, purposes: ps }, purposes: pt,
       bots: [...b.by.values()].filter(x => x.hits).map(x => { const c = this.cat.get(x.id); return { id: x.id, name: c.name, vendor: c.vendor, purpose: c.purpose, ai: !!c.ai, evidence: c.evidence, hits: x.hits, prev: this.cmpB ? pb.by.get(x.id)?.hits || 0 : null, pages: pages.get(x.id) || 0, ok: x.ok, redir: x.redir, e4: x.e4, e5: x.e5, bytes: x.bytes, verify: verdict(x), vok: x.vok, vfake: x.vfake, last: x.last, trend: this.spark(this.fill(b.rows.filter(r => r.bot === x.id), R, 0, r => r.hits)) }; }).sort((x, y) => y.hits - x.hits),
       status: { ok: T(b, 'ok'), redir: T(b, 'redir'), e4: T(b, 'e4'), e5: T(b, 'e5') }, heat: R.days > 1 ? this.aiHeat(R) : null, unknown: this.s.all('SELECT ua,sum(n) hits FROM d_ua WHERE site=? AND day BETWEEN ? AND ? GROUP BY ua ORDER BY hits DESC LIMIT 40', id, R.from, R.to).map(r => ({ ua: this.S(r.ua), hits: r.hits })) };
   }
@@ -321,11 +449,19 @@ export class Report {
     for (const r of rows) { let x = m.get(r.path); if (!x) m.set(r.path, x = { k: r.path, hits: 0, training: 0, search: 0, user: 0, bots: 0, err: 0, last: 0, by: new Map() }); const p = this.cat.get(r.bot).purpose; x.hits += r.hits; if (p in x) x[p] += r.hits; x.bots++; x.err += r.errs; x.last = Math.max(x.last, r.last); x.by.set(r.bot, r.hits); bt.set(r.bot, (bt.get(r.bot) || 0) + r.hits); }
     const all = [...m.values()].sort((a, b) => b.hits - a.hits), good = all.filter(x => x.hits > x.err), top = [...bt].sort((a, b) => b[1] - a[1]).slice(0, 7).map(x => x[0]), pv = new Map(this.s.all('SELECT path,sum(pv) pv FROM d_page WHERE site=? AND day BETWEEN ? AND ? GROUP BY path', id, R.from, R.to).map(r => [r.path, r.pv])), dirs = new Map(); for (const x of good) { const d = dirOf(this.S(x.k)); dirs.set(d, (dirs.get(d) || 0) + x.hits); }
     const sm = this.sitemapState(R), dl = [...dirs].sort((a, b) => b[1] - a[1]), dtop = dl.slice(0, 11).map(([name, value]) => ({ name, value })); if (dl.length > 11) dtop.push({ name: '其他目录', value: sum(dl.slice(11).map(x => x[1])) });
-    return { connected: true, kpi: { pages: { v: good.length, p: this.cmpB && !(R.live && R.unit === 'hour') ? this.aiPages(P) : null }, coverage: sm ? sm.covered / sm.count : null, never: sm ? sm.never : null, errPages: all.filter(x => x.err).length }, matrix: { cols: top.map(b => this.cat.get(b).name), rows: good.slice(0, 10).map(x => ({ path: this.S(x.k), title: this.title(x.k), values: top.map(b => x.by.get(b) || 0) })) }, dirs: dtop,
+    return { connected: true, kpi: { pages: { v: good.length, p: this.cmpB ? this.aiPages(P) : null }, coverage: sm ? sm.covered / sm.count : null, never: sm ? sm.never : null, errPages: all.filter(x => x.err).length }, matrix: { cols: top.map(b => this.cat.get(b).name), rows: good.slice(0, 10).map(x => ({ path: this.S(x.k), title: this.title(x.k), values: top.map(b => x.by.get(b) || 0) })) }, dirs: dtop,
       pages: good.slice(0, 500).map(x => ({ path: this.S(x.k), title: this.title(x.k), hits: x.hits, training: x.training, search: x.search, user: x.user, bots: x.bots, err: x.err, pv: pv.get(x.k) || 0, last: x.last })), sitemap: sm ? { count: sm.count, at: sm.at } : null, never: sm ? sm.list() : [], errors: this.s.all('SELECT path,st status,sum(n) n FROM d_berr WHERE site=? AND day BETWEEN ? AND ? GROUP BY path,st ORDER BY n DESC LIMIT 200', id, R.from, R.to).map(r => ({ ...r, path: this.S(r.path) })) };
   }
+  referralChannels(R) {
+    if (!R.partial?.human) return this.channels(R);
+    const before = this.s.all('SELECT k,sum(visits) visits,sum(pv) pv,sum(bounces) bounces,sum(eng) eng,sum(conv) conv FROM d_dim WHERE site=? AND dim=? AND day>=? AND day<? GROUP BY k',
+      this.site.id, DIM.channel, R.from, R.partial.visitDay);
+    const { sql, params } = this.boundedVisits(R, R.partial.visitStart);
+    const tail = this.s.all(`SELECT ch k,count(*) visits,sum(pv) pv,sum(pv<=1 AND ev=0) bounces,sum(eng) eng,sum(conv) conv FROM (${sql}) GROUP BY ch`, ...params);
+    return [...before, ...tail].map(x => ({ ...x, key: CH_KEY[x.k] }));
+  }
   referrals() {
-    const { R, P } = this, b = this.bots(R), h = this.human(R), p = this.human(P), A = (rows, f) => rows.filter(f).reduce((a, r) => { for (const k of ['visits', 'pv', 'bounces', 'eng', 'conv']) a[k] += r[k]; return a; }, { visits: 0, pv: 0, bounces: 0, eng: 0, conv: 0 }), cr = this.channels(R), cp = this.channels(P), ai = A(cr, c => c.key === 'ai'), rest = A(cr, c => c.key !== 'ai'), aip = A(cp, c => c.key === 'ai'), all = h.tot.visits, kv = (v, q) => ({ v, p: this.cmpH ? q : null }), m = x => ({ bounce: div(x.bounces, x.visits), eng: div(x.eng, x.visits), ppv: div(x.pv, x.visits), conv: div(x.conv, x.visits) }), a = m(ai), q = m(aip), pa = A(cp, () => true).visits;
+    const { R, P } = this, b = this.bots(R), h = this.human(R), p = this.human(P), A = (rows, f) => rows.filter(f).reduce((a, r) => { for (const k of ['visits', 'pv', 'bounces', 'eng', 'conv']) a[k] += r[k]; return a; }, { visits: 0, pv: 0, bounces: 0, eng: 0, conv: 0 }), cr = this.referralChannels(R), cp = this.referralChannels(P), ai = A(cr, c => c.key === 'ai'), rest = A(cr, c => c.key !== 'ai'), aip = A(cp, c => c.key === 'ai'), all = h.tot.visits, kv = (v, q) => ({ v, p: this.cmpH ? q : null }), m = x => ({ bounce: div(x.bounces, x.visits), eng: div(x.eng, x.visits), ppv: div(x.pv, x.visits), conv: div(x.conv, x.visits) }), a = m(ai), q = m(aip), pa = A(cp, () => true).visits;
     const ser = this.dimSeries('source', R).filter(r => r.k % 8 === CH.ai), plats = this.platforms(R, b).map(x => ({ id: x.id, name: x.name, visits: x.ref, uv: x.r?.uv || 0, pv: x.r?.pv || 0, bounces: x.r?.bounces || 0, eng: x.r?.eng || 0, conv: x.r?.conv || 0, crawl: x.crawl, trend: x.r ? this.spark(this.fill(ser.filter(r => r.k === x.r.k), R, 0, r => r.visits)) : [] })).sort((x, y) => y.visits - x.visits || y.crawl - x.crawl);
     const land = this.s.all('SELECT plat,path,sum(visits) n FROM d_land WHERE site=? AND day BETWEEN ? AND ? GROUP BY plat,path', this.site.id, R.from, R.to), lt = new Map(); for (const l of land) lt.set(l.path, (lt.get(l.path) || 0) + l.n); const top = [...lt].sort((x, y) => y[1] - x[1]).slice(0, 7), T = new Set(top.map(x => x[0])), links = land.filter(l => T.has(l.path)).map(l => ({ from: this.S(l.plat), to: this.S(l.path), value: l.n })), L = top.map(([k]) => ({ path: this.S(k), title: this.title(k) }));
     const others = new Map(); for (const l of land) if (!T.has(l.path)) others.set(l.plat, (others.get(l.plat) || 0) + l.n); if (others.size) { L.push({ path: '其他页面', title: '其他页面' }); for (const [k, v] of others) links.push({ from: this.S(k), to: '其他页面', value: v }); }
@@ -357,13 +493,20 @@ export class Report {
       up: this.spark(this.fill(h.rows, R, 0, r => r.uv)), down: this.spark(this.fill(ai, R, 0, r => r.hits))
     };
     if (R.live && R.unit === 'day') {
-      result.today = this.dayMetrics(R.to);
+      const today = span(R.to, R.to, this.tz, this.now, R.to);
+      const dayMetrics = period => {
+        this.cutoff(period);
+        const human = period.live || this.firstH <= period.from ? this.human(period).tot : null;
+        const ai = period.live || this.firstB <= period.from ? sum(this.bots(period).ai.map(x => x.hits)) : null;
+        return { uv: human?.uv ?? null, pv: human?.pv ?? null, ai, aiRef: human?.aiv ?? null };
+      };
+      result.today = dayMetrics(today);
       if (this.wantCmp) {
         const human = this.okH ? this.human(this.P).tot : null;
         result.prev = {
           uv: human?.uv ?? null, pv: human?.pv ?? null, aiRef: human?.aiv ?? null,
           ai: this.okB ? sum(this.bots(this.P).ai.map(x => x.hits)) : null,
-          today: this.dayMetrics(addDays(R.to, -1))
+          today: dayMetrics(today.prev())
         };
       }
     }
