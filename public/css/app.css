@@ -177,6 +177,18 @@ code, pre, .mono { font-family: var(--mono); font-size: 12.5px; }
 .seg button:hover { color: var(--ink); }
 .seg button[aria-pressed="true"], .seg button[aria-selected="true"] { background: var(--surface); color: var(--ink); font-weight: 600; box-shadow: 0 0 0 1px var(--line), 0 1px 2px rgba(0, 0, 0, .05); }
 .input, select.input, textarea.input { width: 100%; height: 36px; padding: 0 11px; border: 1px solid var(--line-strong); border-radius: 7px; background: var(--surface); }
+/* 沿用站点菜单的下箭头，高对比度模式保留系统控件。 */
+@media (forced-colors: none) {
+  select.input, .issue-head select {
+    appearance: none;
+    padding-right: 29px;
+    text-overflow: ellipsis;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 16 16'%3E%3Cstyle%3E@media(prefers-color-scheme:dark){path{stroke:%23a8b0bb}}%3C/style%3E%3Cpath d='M4 6l4 4 4-4' fill='none' stroke='%23565e69' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 10px center;
+  }
+  .issue-head select { padding: 0 20px 0 0; background-position: right 4px center; }
+}
 textarea.input { height: auto; padding: 9px 11px; line-height: 1.5; resize: vertical; }
 .input::placeholder { color: var(--ink-3); }
 .input:focus { outline: 2px solid var(--focus); outline-offset: -1px; }
@@ -329,7 +341,7 @@ tr.row-detail > td { padding: 0; background: var(--sunken); white-space: normal;
 .issues { --kind: 54px; --count: 66px; --visit: 46px; --gap: 12px; }
 .issue-head, .issue-row { display: grid; grid-template-columns: var(--kind) minmax(0,1fr) var(--count); gap: var(--gap); align-items: center; }
 .issue-head { grid-template-columns: var(--kind) minmax(0,1fr) var(--count) var(--visit); color: var(--ink-3); font-size: 12.5px; margin: -6px 0 3px; }
-.issue-head select { border: 0; height: 28px; background: var(--surface); cursor: pointer; }
+.issue-head select { border: 0; height: 28px; background-color: var(--surface); cursor: pointer; }
 .issue-head .row { gap: 5px; }
 .issue-head .q { cursor: help; }
 .issue-list li { display: flex; align-items: center; gap: var(--gap); border-top: 1px solid var(--line); }
