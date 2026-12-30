@@ -74,7 +74,7 @@
   }
 
   /* ① 对流图（本产品的主图）：水线之上是人类，之下是 AI，共用时间轴、各自刻度 */
-  C.inflow = ({ labels, full, up, down, context = [], height = 330, fmt = F.int }) => {
+  C.inflow = ({ labels, full, hover, up, down, context = [], height = 330, fmt = F.int }) => {
     const band = 28, top = Math.round((height - band) * 0.55), bot = height - band - top, L = 44;
     return mount(height, (svg, w) => {
       const n = labels.length, x = i => n === 1 ? (L + w) / 2 : L + i * (w - L - 6) / (n - 1);
@@ -88,20 +88,20 @@
       if (up.prev) dashed(svg, up.prev, x, yu, up.color); if (down.prev) dashed(svg, down.prev, x, yd, down.color);
       svg.append(s('line', { class: 'base', x1: L, x2: w, y1: top, y2: top }), s('line', { class: 'base', x1: L, x2: w, y1: top + band, y2: top + band }));
       xLabels(svg, labels, x, top + band / 2 + 4, w);
-      cross(svg, { n, x, w, h: height, left: L, title: i => (full || labels)[i], rows: i => trendRows([up, down, ...context], i, fmt),
+      cross(svg, { n, x, w, h: height, left: L, title: i => (GI.state.c && hover || full || labels)[i], rows: i => trendRows([up, down, ...context], i, fmt),
         dots: i => [{ y: up.data[i] == null ? null : yu(up.data[i]), color: up.color }, { y: down.data[i] == null ? null : yd(down.data[i]), color: down.color }] });
     }, `${up.name}与${down.name}的对照趋势`);
   };
 
   /* ② 折线 / 面积 */
-  C.lines = ({ labels, full, series, height = 240, fmt = F.int, wash = true, axisFmt = F.n }) => mount(height, (svg, w) => {
+  C.lines = ({ labels, full, hover, series, height = 240, fmt = F.int, wash = true, axisFmt = F.n }) => mount(height, (svg, w) => {
     const L = 44, B = 26, H = height - B, n = labels.length, x = i => n === 1 ? (L + w) / 2 : L + i * (w - L - 6) / (n - 1);
     const tk = ticks(Math.max(0, ...series.flatMap(a => [...a.data, ...(a.prev || [])])), 4), y = v => H - v / tk.at(-1) * (H - 10);
     const g = s('g', { class: 'grid' }); svg.append(g);
     for (const t of tk) { if (t) g.append(s('line', { x1: L, x2: w, y1: y(t), y2: y(t) })); svg.append(s('text', { x: L - 8, y: y(t) + 4, 'text-anchor': 'end' }, axisFmt(t))); }
     for (const a of series) { if (a.prev) dashed(svg, a.prev, x, y, a.color); area(svg, a.data, x, y, H, a.color, { wash: wash && series.length === 1 ? 0.12 : 0, part: partOf(full) }); }
     svg.append(s('line', { class: 'base', x1: L, x2: w, y1: H, y2: H })); xLabels(svg, labels, x, height - 7, w);
-    cross(svg, { n, x, w, h: H, left: L, title: i => (full || labels)[i], rows: i => trendRows(series, i, fmt), dots: i => series.map(a => ({ y: a.data[i] == null ? null : y(a.data[i]), color: a.color })) });
+    cross(svg, { n, x, w, h: H, left: L, title: i => (GI.state.c && hover || full || labels)[i], rows: i => trendRows(series, i, fmt), dots: i => series.map(a => ({ y: a.data[i] == null ? null : y(a.data[i]), color: a.color })) });
   }, series.map(a => a.name).join('、') + '趋势');
 
   /* ③ 堆叠柱 */
@@ -176,7 +176,7 @@
       { name: '独立访客', color: 'var(--human)', data: up, prev: trend.uvPrev },
       { name: 'AI 抓取', color: 'var(--ai)', data: down, prev: trend.aiPrev }
     ];
-    cross(svg, { n: up.length, x, w, h: height, left: 0, title: i => trend.full[i],
+    cross(svg, { n: up.length, x, w, h: height, left: 0, title: i => (trend.hover || trend.full)[i],
       headings: ['当天', '7 天前同期'], rows: i => trendRows(series, i, F.int, true),
       dots: i => [{ y: yu(up[i]), color: series[0].color }, { y: yd(down[i]), color: series[1].color }] });
   }, '人类与 AI 流量迷你趋势');

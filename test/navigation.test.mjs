@@ -129,8 +129,10 @@ test('趋势图按悬停点比较同期，区分缺失、零值与未到来的�
   const cells = tip => tip.querySelector('.tip-trend').children.slice(4).map(text);
   for (const r of ['today', '7d', '30d']) {
     Object.assign(state, { r, c: true });
-    const chart = C.inflow({ labels, up, down });
+    const titles = ['3月1日 对比 2月28日 · 8:00 起，截至 08:05', '中', '晚'];
+    const chart = C.inflow({ labels, hover: titles, up, down });
     const tip = hover(chart, 44);
+    assert.equal(text(tip.querySelector('h5')), titles[0]);
     assert.ok(text(tip).includes(r === 'today' ? '昨日同期' : '上期同期'));
     assert.deepEqual(cells(tip), ['访客', '20', '10', '100%', 'AI 抓取', '3', '4', '25%']);
     assert.equal(text(tip.querySelector('.good')), '100%');
@@ -140,9 +142,11 @@ test('趋势图按悬停点比较同期，区分缺失、零值与未到来的�
     const missing = C.inflow({ labels, up, down: { ...down, prev: null } });
     assert.deepEqual(cells(hover(missing, 44)).slice(-4), ['AI 抓取', '3', '–', '–']);
     assert.equal(tip.querySelector('.bad'), null);
-    assert.deepEqual(cells(hover(C.lines({ labels, series: [down] }), 44)), ['AI 抓取', '3', '4', '25%']);
+    const line = hover(C.lines({ labels, hover: titles, series: [down] }), 44);
+    assert.equal(text(line.querySelector('h5')), titles[0]);
+    assert.deepEqual(cells(line), ['AI 抓取', '3', '4', '25%']);
     state.c = false;
-    assert.equal(text(hover(C.inflow({ labels, up, down }), 44)), '早访客20AI 抓取3');
+    assert.equal(text(hover(C.inflow({ labels, hover: titles, up, down }), 44)), '早访客20AI 抓取3');
   }
 });
 
@@ -153,14 +157,15 @@ test('首页迷你图逐日对比七天前同期，不受详情页的时间范�
   assert.equal(plain.querySelector('svg').props.height, 64);
   assert.equal(plain.querySelector('.hit'), null);
   const full = ['周一', '周二', '周三', '周四', '周五', '周六', '周日（进行中）'];
+  const titles = full.map((_, i) => `3月${i + 8}日 对比 3月${i + 1}日` + (i === 6 ? ' · 截至 08:05' : ''));
   const chart = C.sparkFlow([3, 2, 1, 2, 3, 0, 6], [1, 3, 0, 0, 1, 0, 2], 44, {
-    full, uvPrev: [null, 2, 2, 2, 3, 0, 4], aiPrev: [0, 2, 2, 2, 3, 0, 4]
+    full, hover: titles, uvPrev: [null, 2, 2, 2, 3, 0, 4], aiPrev: [0, 2, 2, 2, 3, 0, 4]
   });
   const hit = chart.querySelector('.hit'), text = el => typeof el === 'string' ? el : el.children.map(text).join('');
   const hover = i => {
     hit.pointermove({ clientX: 2 + i * 646 / 6 });
     const tip = body.querySelector('.tip');
-    assert.equal(text(tip.querySelector('h5')), full[i]);
+    assert.equal(text(tip.querySelector('h5')), titles[i]);
     return tip.querySelector('.tip-trend').children.map(text);
   };
   assert.deepEqual(hover(0).slice(4), ['独立访客', '3', '–', '–', 'AI 抓取', '1', '0', '新增']);

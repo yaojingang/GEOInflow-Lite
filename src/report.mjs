@@ -9,6 +9,7 @@ import { HLL_M, addDays, dayKey, dayNum, dayStart, fromIso, hllAdd, hllCount, ho
 
 const WD = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'], EV_LABEL = { outbound: '点击外链', download: '下载文件' };
 const div = (a, b) => b ? a / b : null, sum = a => a.reduce((x, y) => x + (y || 0), 0), md = d => `${Math.floor(d / 100) % 100}/${d % 100}`, cnd = d => `${Math.floor(d / 100) % 100}月${d % 100}日`;
+const dayLabel = d => `${cnd(d)} ${WD[(dayNum(d) + 3) % 7]}`;
 const platName = (vid, cat) => PLATFORMS[vid] || cat.bots.find(b => b.vid === vid)?.vendor || vid;
 
 export function parseRange(q, tz, now) {
@@ -23,7 +24,7 @@ function span(from, to, tz, now, today, yearly) {
   const R = { from, to, days, unit, tz, live: to === today, t0: dayStart(from, tz), t1: dayStart(addDays(to, 1), tz) };
   R.n = unit === 'hour' ? 24 : unit === 'day' ? days : mi(to) - base + 1; R.ix = d => unit === 'day' ? dayNum(d) - base : unit === 'month' ? mi(d) - base : 0;
   R.labels = Array.from({ length: R.n }, (_, i) => { if (unit === 'hour') return `${i}:00`; if (unit === 'day') return md(addDays(from, i)); const m = base + i; return `${Math.floor(m / 12)}/${m % 12 + 1}`; });
-  R.full = Array.from({ length: R.n }, (_, i) => { if (unit === 'hour') return `${cnd(from)} ${i}:00–${i + 1}:00`; if (unit === 'day') { const d = addDays(from, i); return `${cnd(d)} ${WD[(dayNum(d) + 3) % 7]}`; } const m = base + i; return `${Math.floor(m / 12)}年${m % 12 + 1}月`; });
+  R.full = Array.from({ length: R.n }, (_, i) => { if (unit === 'hour') return `${cnd(from)} ${i}:00–${i + 1}:00`; if (unit === 'day') return dayLabel(addDays(from, i)); const m = base + i; return `${Math.floor(m / 12)}年${m % 12 + 1}月`; });
   R.cut = R.live && unit === 'hour' ? hourKey(now, tz) % 100 : null; // 今天尚未到来的小时不画
   if (R.live) R.full[R.cut ?? R.n - 1] += '（进行中）';
   R.prev = () => { const pf = yearly ? from - 10000 : addDays(from, -days), pt = yearly ? to - 10000 : addDays(from, -1), P = span(pf, pt, tz, now, today, yearly); if (R.live) { const h = hourKey(now, tz) % 100, frac = (now + tzOffset(now, tz)) % 36e5 / 36e5; P.stop = { dh: pt * 100 + h, frac }; } P.live = false; P.cut = null; P.full = P.full.map(t => t.replace('（进行中）', '')); return P; };
@@ -116,7 +117,7 @@ export class Report {
     const crosses = human && R.days > 1 && midnight >= this.hot && this.s.get(
       `SELECT 1 FROM ${this.s.src('visit', midnight, start)} WHERE site=? AND ts>=? AND ts<? AND last>=? LIMIT 1`,
       this.site.id, midnight, start, recheck);
-    R.partial = { start, end, where, args, recheck, human, eng, until, bots: !R.live || !!later('hit'),
+    R.partial = { start, end, clock, where, args, recheck, human, eng, until, bots: !R.live || !!later('hit'),
       visitStart: crosses ? midnight : start, visitDay: crosses ? prior : R.to, hours: normal ? Math.floor(clock / 36e5) : 0 };
     if (R.unit === 'hour') R.cut = hourKey(now, tz) % 100;
   }
@@ -268,6 +269,26 @@ export class Report {
     return [...new Set([...crawl.keys(), ...ref.keys()])].map(id => ({ id, name: platName(id, this.cat), crawl: crawl.get(id) || 0, ref: ref.get(id)?.visits || 0, r: ref.get(id) }));
   }
 
+  // 用报表截断时的站点时钟标注当前点，原始 full 仍供图表判断虚线位置。
+  trendTitles() {
+    const { R, P } = this;
+    if (!this.wantCmp) return;
+    const cutoff = R.partial && new Date(R.partial.clock).toISOString().slice(11, 16);
+    const hourly = R.unit === 'hour', year = d => Math.floor(d / 10000);
+    return R.full.map((label, i) => {
+      if (R.unit === 'month') return P.full[i] ? `${label} 对比 ${P.full[i]}` : label;
+      if (R.cut != null && i > R.cut) return label;
+      const day = hourly ? R.from : addDays(R.from, i), prev = hourly ? P.from : addDays(P.from, i);
+      const before = (year(day) === year(prev) ? '' : year(prev) + '年') + cnd(prev);
+      const until = i === (R.cut ?? R.n - 1) && cutoff;
+      if (hourly) {
+        const time = until ? `${R.labels[i]} 起，截至 ${until}` : `${R.labels[i]}–${i + 1}:00`;
+        return `${cnd(day)} 对比 ${before} · ${time}`;
+      }
+      return `${until ? dayLabel(day) : label} 对比 ${before}` + (until ? ` · 截至 ${until}` : '');
+    });
+  }
+
   comparisonMasks() {
     const { P } = this;
     // 汇总需覆盖整个上期。按日趋势可单独比较已采集的日期，保留可用日期里的真实零值。
@@ -311,7 +332,7 @@ export class Report {
     return {
       kpi: { uv: kv(h.tot.uv, p.tot.uv), pv: kv(h.tot.pv, p.tot.pv), visits: kv(h.tot.visits, p.tot.visits), bounce: kv(div(h.tot.bounces, h.tot.visits), div(p.tot.bounces, p.tot.visits)), eng: kv(eng(h.tot), eng(p.tot)), ai: kb(ai, aiP), aiRef: kv(h.tot.aiv || 0, p.tot.aiv || 0), aiPages: kb(this.aiPages(R), this.cmpB ? this.aiPages(P) : null), ratio: kb(div(ai, h.tot.aiv), this.okH ? div(aiP, p.tot.aiv) : null) },
       uvNote: this.site.opt.persist ? (R.days > 1 ? '跨天去重，误差约 ±2%' : '当天去重') : R.days > 1 ? '按天去重后相加；开启访客标识后可跨天去重' : '当天去重',
-      series: { labels: R.labels, full: R.full, uv: S(h.rows, R, 'uv'), pv: S(h.pvRows, R, 'pv'), visits: S(h.rows, R, 'visits'), ai: aiS, search: G(b, R, 'search'), other: G(b, R, 'other'), aiRef: S(h.rows, R, 'aiv'), prev },
+      series: { labels: R.labels, full: R.full, hover: this.trendTitles(), uv: S(h.rows, R, 'uv'), pv: S(h.pvRows, R, 'pv'), visits: S(h.rows, R, 'visits'), ai: aiS, search: G(b, R, 'search'), other: G(b, R, 'other'), aiRef: S(h.rows, R, 'aiv'), prev },
       platforms: plats.map(({ r, ...x }) => x).sort((x, y) => y.crawl / mc + y.ref / mr - x.crawl / mc - x.ref / mr).slice(0, 12), pages: pages.slice(0, 8).map(r => ({ path: this.S(r.path), title: this.title(r.path), pv: r.pv, ai: aiBy.get(r.path) || 0 })),
       channels: chans.map(c => ({ key: c.key, visits: c.visits })), heat: R.days > 1 ? { human: hg, ai: ag } : null, insights: this.F.length ? [] : this.insights({ h, p, b, pb, plats }), setup, places: [...regions, ...countries].sort((x, y) => y.uv - x.uv).slice(0, 6).map(r => ({ name: r.name, uv: r.uv }))
     };
@@ -421,7 +442,7 @@ export class Report {
   }
   goals() {
     const { R, P } = this, id = this.site.id, h = this.human(R), p = this.human(P), a = this.goalCounts(R), b = this.goalCounts(P), C = (x, X) => this.fill(x.rows, X, 'conv', r => r.conv);
-    return { visits: h.tot.visits, goals: this.s.all('SELECT id,name,type,match FROM goal WHERE site=? ORDER BY id', id).map(x => ({ ...x, hits: a.get(x.id)?.hits || 0, visits: a.get(x.id)?.visits || 0, prev: this.cmpH ? b.get(x.id)?.visits || 0 : null })), series: { labels: R.labels, full: R.full, conv: C(h, R), prev: this.cmpH ? C(p, P) : null }, channels: this.channels(R).map(c => ({ key: c.key, visits: c.visits, conv: c.conv })), funnels: this.s.all('SELECT id,name,steps FROM funnel WHERE site=? ORDER BY id', id).map(f => this.funnel(f)),
+    return { visits: h.tot.visits, goals: this.s.all('SELECT id,name,type,match FROM goal WHERE site=? ORDER BY id', id).map(x => ({ ...x, hits: a.get(x.id)?.hits || 0, visits: a.get(x.id)?.visits || 0, prev: this.cmpH ? b.get(x.id)?.visits || 0 : null })), series: { labels: R.labels, full: R.full, hover: this.trendTitles(), conv: C(h, R), prev: this.cmpH ? C(p, P) : null }, channels: this.channels(R).map(c => ({ key: c.key, visits: c.visits, conv: c.conv })), funnels: this.s.all('SELECT id,name,steps FROM funnel WHERE site=? ORDER BY id', id).map(f => this.funnel(f)),
       events: this.s.all('SELECT name,sum(hits) hits,sum(uv) uv FROM d_event WHERE site=? AND day BETWEEN ? AND ? GROUP BY name ORDER BY hits DESC LIMIT 60', id, R.from, R.to).map(r => ({ name: this.S(r.name), label: EV_LABEL[this.S(r.name)] || '', hits: r.hits, uv: r.uv })), props: this.s.all('SELECT name,prop,val,sum(hits) hits FROM d_prop WHERE site=? AND day BETWEEN ? AND ? GROUP BY 1,2,3 ORDER BY hits DESC LIMIT 60', id, R.from, R.to).map(r => ({ event: this.S(r.name), prop: this.S(r.prop), value: this.S(r.val), hits: r.hits })) };
   }
   funnel(f) {
@@ -490,7 +511,7 @@ export class Report {
     const ser = this.dimSeries('source', R).filter(r => r.k % 8 === CH.ai), plats = this.platforms(R, b).map(x => ({ id: x.id, name: x.name, visits: x.ref, uv: x.r?.uv || 0, pv: x.r?.pv || 0, bounces: x.r?.bounces || 0, eng: x.r?.eng || 0, conv: x.r?.conv || 0, crawl: x.crawl, trend: x.r ? this.spark(this.fill(ser.filter(r => r.k === x.r.k), R, 0, r => r.visits)) : [] })).sort((x, y) => y.visits - x.visits || y.crawl - x.crawl);
     const land = this.s.all('SELECT plat,path,sum(visits) n FROM d_land WHERE site=? AND day BETWEEN ? AND ? GROUP BY plat,path', this.site.id, R.from, R.to), lt = new Map(); for (const l of land) lt.set(l.path, (lt.get(l.path) || 0) + l.n); const top = [...lt].sort((x, y) => y[1] - x[1]).slice(0, 7), T = new Set(top.map(x => x[0])), links = land.filter(l => T.has(l.path)).map(l => ({ from: this.S(l.plat), to: this.S(l.path), value: l.n })), L = top.map(([k]) => ({ path: this.S(k), title: this.title(k) }));
     const others = new Map(); for (const l of land) if (!T.has(l.path)) others.set(l.plat, (others.get(l.plat) || 0) + l.n); if (others.size) { L.push({ path: '其他页面', title: '其他页面' }); for (const [k, v] of others) links.push({ from: this.S(k), to: '其他页面', value: v }); }
-    return { kpi: { visits: kv(ai.visits, P.stop ? p.tot.aiv : aip.visits), share: kv(div(ai.visits, all), div(aip.visits, pa)), bounce: kv(a.bounce, q.bounce), eng: kv(a.eng, q.eng), conv: kv(a.conv, q.conv) }, series: { labels: R.labels, full: R.full, visits: this.fill(h.rows, R, 0, r => r.aiv), prev: this.cmpH ? this.fill(p.rows, P, 0, r => r.aiv) : null }, compare: { ai: a, rest: m(rest) }, platforms: plats, landing: L, links };
+    return { kpi: { visits: kv(ai.visits, P.stop ? p.tot.aiv : aip.visits), share: kv(div(ai.visits, all), div(aip.visits, pa)), bounce: kv(a.bounce, q.bounce), eng: kv(a.eng, q.eng), conv: kv(a.conv, q.conv) }, series: { labels: R.labels, full: R.full, hover: this.trendTitles(), visits: this.fill(h.rows, R, 0, r => r.aiv), prev: this.cmpH ? this.fill(p.rows, P, 0, r => r.aiv) : null }, compare: { ai: a, rest: m(rest) }, platforms: plats, landing: L, links };
   }
   referralPages() {
     const { R, q } = this, platform = q.get('platform'), page = Number(q.get('page') ?? 1), size = 10;
@@ -536,7 +557,7 @@ export class Report {
           today: dayMetrics(today.prev())
         };
         if (R.days === 7) result.trend = {
-          full: R.full,
+          full: R.full, hover: this.trendTitles(),
           uvPrev: H?.(this.fill(p.rows, P, 0, r => r.uv)) ?? null,
           aiPrev: B?.(this.fill(pb.rows.filter(r => this.ai.has(r.bot)), P, 0, r => r.hits)) ?? null
         };

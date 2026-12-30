@@ -92,6 +92,10 @@ test('首页趋势与详情页七天逐点一致，末日比较七天前的同�
   const s = report('summary').summary(), d = report('overview').overview().series;
   assert.deepEqual(s.trend.full, d.full);
   assert.match(s.trend.full.at(-1), /1月6日.*进行中/);
+  assert.deepEqual(s.trend.hover, d.hover);
+  assert.equal(s.trend.hover[0], '12月31日 周三 对比 12月24日');
+  assert.equal(s.trend.hover[1], '1月1日 周四 对比 2025年12月25日');
+  assert.equal(s.trend.hover.at(-1), '1月6日 周二 对比 2025年12月30日 · 截至 12:30');
   assert.deepEqual([...s.up, s.today.uv], d.uv);
   assert.deepEqual([...s.down, s.today.ai], d.ai);
   assert.deepEqual(s.trend.uvPrev, [1, 0, 0, 0, 0, 1, 1]);
@@ -101,6 +105,22 @@ test('首页趋势与详情页七天逐点一致，末日比较七天前的同�
   assert.equal(s.prev.today.ai, 0);
   assert.equal(s.prev.ai, null);
   assert.equal(new Report(store, catalog, site, new URLSearchParams('r=7d&c=0'), now).summary().trend, undefined);
+});
+
+test('趋势悬停按站点日期标出上期，只有进行中的时段显示报表截止时分', t => {
+  const { store, catalog, site } = bare(t, { tz: 'Asia/Kathmandu' });
+  const now = dayStart(20260301, site.tz) + 8 * H + 5 * M + 59999;
+  const series = (q, name = 'overview', at = now) => new Report(store, catalog, site, new URLSearchParams(q), at, name)[name]().series;
+  const today = series('r=today');
+  assert.equal(today.hover[7], '3月1日 对比 2月28日 · 7:00–8:00');
+  assert.equal(today.hover[8], '3月1日 对比 2月28日 · 8:00 起，截至 08:05');
+  assert.equal(today.hover[9], today.full[9]);
+  assert.equal(series('r=today', 'overview', dayStart(20260301, site.tz)).hover[0], '3月1日 对比 2月28日 · 0:00 起，截至 00:00');
+  const month = series('r=30d').hover;
+  assert.equal(month.at(-2), '2月28日 周六 对比 1月29日');
+  assert.equal(month.at(-1), '3月1日 周日 对比 1月30日 · 截至 08:05');
+  for (const name of ['referrals', 'goals']) assert.deepEqual(series('r=30d', name).hover, month);
+  assert.equal(series('r=today&c=0').hover, undefined);
 });
 
 test('首页与今日概览按站点同一时刻截断，排除截止后的集中流量', t => {
