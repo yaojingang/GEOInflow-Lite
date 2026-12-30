@@ -147,7 +147,13 @@
     catch (e) { if (btn.isConnected) toast('读取站点失败，请重试', true); return; }
     if (!btn.isConnected) return;
     if (!S.sites.some(s => s.pid === S.site.pid)) return leavePage('#/sites');
-    pop(btn, h('div', S.sites.map(x => h('a', { class: 'opt', href: url(cur === 'install' ? 'overview' : cur, { site: x.pid, filters: [] }), onclick: closePop }, h('span', h('span', { style: { display: 'block' } }, x.name), h('span', { class: 'faint', style: { 'font-size': '12px' } }, x.domain)), x.pid === S.site.pid ? icon('check') : null)), h('hr'), h('a', { class: 'opt', href: '#/sites', onclick: closePop }, '全部站点'), GI.isAdmin() ? h('button', { class: 'opt', onclick: () => { closePop(); GI.addSite(); } }, icon('plus'), '添加站点') : null));
+    const options = h('div', { class: 'site-options' }, S.sites.map(x =>
+      h('a', { class: 'opt', href: url(cur === 'install' ? 'overview' : cur, { site: x.pid, filters: [] }), onclick: closePop },
+        h('span', h('span', { class: 'ell', title: x.name }, x.name), h('span', { class: 'ell faint', title: x.domain }, x.domain)),
+        x.pid === S.site.pid ? icon('check') : null)));
+    pop(btn, h('div', options, h('hr'),
+      h('a', { class: 'opt', href: '#/sites', onclick: closePop }, '全部站点'),
+      GI.isAdmin() ? h('button', { class: 'opt', onclick: () => { closePop(); GI.addSite(); } }, icon('plus'), '添加站点') : null));
   }
   GI.footer = () => h('footer', { class: 'app-footer' },
     h('span', `© ${new Date().getFullYear()} GEOInflow Lite`),
