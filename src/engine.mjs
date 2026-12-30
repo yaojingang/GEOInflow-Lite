@@ -5,6 +5,7 @@ import { VER, VER_KEY } from './ip.mjs';
 import { placeName } from './places.mjs';
 import { allowed, parseRobots } from './robots.mjs';
 import { ROLLUPS, listRaw } from './db.mjs';
+import { isIssue, issueRecord } from './issues.mjs';
 import { siteOf } from './site.mjs';
 import { LRU, SeenSet, HLL_M, addDays, clip, dayKey, dayNum, dayStart, glob, hllAdd, hourKey, monthOf, monthStart, normPath, token, visitorHash, weekStart } from './util.mjs';
 
@@ -34,7 +35,7 @@ export class Engine {
     this.jobs = new Map(); this.rejects = new Map(); this.lastSeen = new Map(); this.vers = new Map(); this.loadSites();
     verifier.onresolve = (ip, v) => this.resolved(ip, v);
   }
-  reset() { this.acc = {}; for (const t in T) this.acc[t] = new Map(); this.dirtyV = new Set(); this.dirtyP = new Set(); this.evs = []; this.hits = []; this.fixes = []; this.titles = new Map(); this.visitors = new Map(); this.hllDirty = new Set(); this.pend = 0; }
+  reset() { this.acc = {}; for (const t in T) this.acc[t] = new Map(); this.dirtyV = new Set(); this.dirtyP = new Set(); this.evs = []; this.hits = []; this.issues = []; this.fixes = []; this.titles = new Map(); this.visitors = new Map(); this.hllDirty = new Set(); this.pend = 0; }
 
   /* —— 站点 —— */
   loadSites() {
@@ -166,11 +167,24 @@ export class Engine {
     x.s = { ...c, exit: v.exit };
   }
 
+  issue(site, r, pageChecked = false) {
+    if (!isIssue(r.status, r.ms) || r.method && !['GET', 'HEAD'].includes(r.method)) return;
+    if (site.opt.dnt && (String(r.dnt) === '1' || String(r.gpc) === '1') || /prefetch|prerender/i.test(r.purpose)) return;
+    if (!pageChecked) {
+      const bare = normPath(r.path);
+      if (META.test(bare) || isAsset(bare) || this.excluded(site, bare)) return;
+    }
+    this.issues.push(issueRecord(site, r, ++this.seq));
+    this.pend++;
+  }
+
   /* —— 机器人请求 —— */
-  hit(site, { ts, ip, ua, bot, path, status, bytes = 0, ms = null, ver }) {
+  hit(site, r) {
+    let { ts, ip, ua, bot, path, status, bytes = 0, ms = null, ver } = r;
     const dh = hourKey(ts, site.tz), day = Math.floor(dh / 100), raw = String(path || '/'), bare = normPath(raw), rec = this.day(site, day); bytes = Math.max(0, bytes | 0); status = status | 0; if (this.excluded(site, bare)) return;
     if (META.test(bare)) { this.add('h_asset', [site.id, dh, bot.id], { hits: 1, bytes }); if (bot.id) this.add('d_file', [site.id, day, bot.id, this.store.id(bare.toLowerCase())], { n: 1 }); return; }
     if (isAsset(bare)) return this.add('h_asset', [site.id, dh, bot.id], { hits: 1, bytes });
+    this.issue(site, r, true);
     const p = normPath(raw, site.opt.keepQuery), v = ver ?? this.verifier.check(bot, ip), g = status >= 500 ? 'e5' : status >= 400 ? 'e4' : status >= 300 ? 'redir' : 'ok', err = status >= 400 ? 1 : 0;
     const vk = v === VER.ok ? { vok: 1 } : v === VER.fake ? { vfake: 1 } : v === VER.weak ? { vweak: 1 } : v === VER.none ? { vnone: 1 } : {};
     this.add('h_bot', [site.id, dh, bot.id], { hits: 1, bytes, [g]: 1, ...vk, last: ts });
@@ -209,15 +223,17 @@ export class Engine {
   flush() {
     if (!this.pend && !this.dirtyV.size && !this.hits.length && !this.after.length) return 0;
     const s = this.store, dv = this.dirtyV; for (const v of dv) this.settle(v);
-    const byM = new Map(), g = m => { let x = byM.get(m); if (!x) byM.set(m, x = { v: [], p: [], e: [], h: [], f: [] }); return x; };
+    const byM = new Map(), g = m => { let x = byM.get(m); if (!x) byM.set(m, x = { v: [], p: [], e: [], h: [], i: [], f: [] }); return x; };
     for (const v of dv) g(monthOf(v.ts)).v.push(v); for (const p of this.dirtyP) g(monthOf(p.ts)).p.push(p); for (const e of this.evs) g(monthOf(e.ts)).e.push(e); for (const h of this.hits) g(monthOf(h.ts)).h.push(h); for (const f of this.fixes) g(monthOf(f[2])).f.push(f);
-    const n = this.dirtyP.size + this.evs.length + this.hits.length; this.batch++; let groups = [...byM]; const have = groups.length > 6 ? new Set(listRaw(s.dir)) : null;
+    for (const i of this.issues) g(monthOf(i.ts)).i.push(i);
+    const n = this.dirtyP.size + this.evs.length + this.hits.length + this.issues.length; this.batch++; let groups = [...byM]; const have = groups.length > 6 ? new Set(listRaw(s.dir)) : null;
     const put = (m, x) => {
       const r = 'r' + m;
       if (x.v.length) { const q = s.q(`INSERT OR REPLACE INTO ${r}.visit VALUES(${'?,'.repeat(26)}?)`); for (const v of x.v) q.run(v.site, v.ts, v.id, v.u, v.last, v.pv, v.ev, v.eng, v.conv, v.entry, v.exit, v.ch, v.src, v.ref, v.usrc, v.umed, v.ucmp, v.country, v.region, v.city, v.br, v.os, v.dev, v.scr, v.lang, v.plat, v.fresh); }
       if (x.p.length) { const q = s.q(`INSERT OR REPLACE INTO ${r}.pv VALUES(?,?,?,?,?,?,?,?)`); for (const p of x.p) q.run(p.site, p.ts, p.id, p.v, p.u, p.path, p.eng, p.scroll); }
       if (x.e.length) { const q = s.q(`INSERT OR REPLACE INTO ${r}.ev VALUES(?,?,?,?,?,?,?,?)`); for (const e of x.e) q.run(e.site, e.ts, e.id, e.v, e.u, e.name, e.path, e.props); }
       if (x.h.length) { const q = s.q(`INSERT OR REPLACE INTO ${r}.hit VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`); for (const h of x.h) q.run(h.site, h.ts, h.id, h.bot, h.path, h.st, h.bytes, h.ms, h.ver, h.ip, h.viol, h.ua); }
+      if (x.i.length) { const q = s.q(`INSERT OR REPLACE INTO ${r}.issue VALUES(?,?,?,?,?,?,?,?,?)`); for (const i of x.i) q.run(i.site, i.ts, i.id, i.bot, i.path, i.st, i.ms, i.ref, i.target); }
       if (x.f.length) { const q = s.q(`UPDATE ${r}.hit SET ver=? WHERE site=? AND ts=? AND id=?`); for (const f of x.f) q.run(...f); }
       s.run(`INSERT OR REPLACE INTO ${r}.meta VALUES('batch',?)`, this.batch);
     };
@@ -333,7 +349,7 @@ export class Engine {
   clear(site) {
     this.flush(); this.documentViews.delete(site.id); this.lastSeen.delete('t' + site.id);
     this.store.setKv('scriptSeen:' + site.id, null);
-    const s = this.store; for (const m of listRaw(s.dir)) { const n = s.attach(m); s.tx(() => { for (const t of ['visit', 'pv', 'ev', 'hit']) s.run(`DELETE FROM ${n}.${t} WHERE site=?`, site.id); }); }
+    const s = this.store; for (const m of listRaw(s.dir)) { const n = s.attach(m); s.tx(() => { for (const t of ['visit', 'pv', 'ev', 'hit', 'issue']) s.run(`DELETE FROM ${n}.${t} WHERE site=?`, site.id); }); }
     s.tx(() => { for (const t of [...ROLLUPS, 'title']) s.run(`DELETE FROM ${t} WHERE site=?`, site.id); s.run('UPDATE source SET lines=0,bad=0,since=NULL,until=NULL WHERE site=?', site.id); s.run("DELETE FROM source WHERE site=? AND kind='upload'", site.id); });
     for (const k of [...this.seen.keys()]) if (Math.floor(k / 1e8) === site.id) this.seen.delete(k); for (const [k, v] of this.active) if (v.site === site.id) this.active.delete(k); this.rt.delete(site.id); this.bump(site.id);
   }

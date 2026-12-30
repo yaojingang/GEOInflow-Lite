@@ -35,10 +35,9 @@
           h('section', { class: 'cell' }, h('div', { class: 'cell-h' }, h('h2', '人类与 AI 流量'), h('div', { class: 'sp row wrap' }, legend([{ name: METRICS[metric][0], color: HUMAN }, { name: AIM[aiMetric][0], color: AI }, ...(ctx ? [{ name: '搜索引擎', color: 'var(--search)' }, { name: '其他机器人', color: 'var(--other)' }] : []), ...(S.prev ? [{ name: '上期', color: 'var(--ink-3)', dash: true }] : [])]), h('button', { class: 'btn small', 'aria-pressed': String(ctx), onclick: () => { ctx = !ctx; draw(); } }, ctx ? '隐藏其他机器人' : '叠加其他机器人'))), chart)));
       };
       draw();
-      const dayName = v => GI.PURPOSE[v]?.[0];
-      box.append(); // 首屏之后的内容独立于指标切换
+      // 首屏之后的内容独立于指标切换
       const plat = d.platforms, more = sheet(
-        cell(5, '值得注意', { sub: '按所选时间与上一周期自动比较' }, d.insights.length ? h('ul', { class: 'ins' }, d.insights.map(i => h('li', GI.insIcon(i.tone), i.page && GI.can(i.page) ? h('a', { href: GI.url(i.page, { extra: i.extra || {} }) }, i.text) : h('span', i.text)))) : GI.state.filters.length ? empty('筛选时不生成提醒', '清除筛选后，会列出突增、错误与未被抓取的页面') : empty('没有明显变化', '出现突增、错误或未被抓取的页面时，会列在这里')),
+        attention(d.insights),
         cell(7, 'AI 平台：抓走多少，送回多少', { help: '同一家公司的多个爬虫合并计算', right: h('a', { class: 'btn small', href: GI.url('referrals') }, '查看引荐') }, plat.length ? [h('div', { class: 'row', style: { display: 'grid', 'grid-template-columns': 'minmax(0,1fr) 96px minmax(0,1fr)', gap: '10px', 'font-size': '12.5px', color: 'var(--ink-3)', 'margin-bottom': '8px' } }, h('span', { style: { 'text-align': 'right' } }, 'AI 抓取'), h('span'), h('span', '引荐访问')), C.pair(plat.slice(0, 9).map(p => ({ name: p.name, a: p.crawl, b: p.ref })))] : empty('还没有 AI 流量', '接入服务器日志后，爬虫访问会出现在这里', GI.state.share ? null : h('a', { class: 'btn', href: GI.url('install') }, '去接入'))),
         cell(7, '热门页面', { right: h('a', { class: 'btn small', href: GI.url('pages') }, '全部页面') }, table([
           { k: 'path', t: '页面', cls: 'path', cell: pathCell, nosort: true }, { k: 'pv', t: '浏览量', r: 1, f: F.n }, { k: 'ai', t: 'AI 抓取', r: 1, f: F.n }, { k: 'mix', t: '人类 / AI', nosort: true, cell: r => mini([{ v: r.pv, color: HUMAN }, { v: r.ai, color: AI }]) }], d.pages.slice(0, 8), { onrow: r => GI.pageDialog(r.path) })),
@@ -49,6 +48,88 @@
     }
   };
   GI.insIcon = t => { const el = icon({ up: 'arrowUp', down: 'arrowDown', warn: 'warn', info: 'info' }[t] || 'info'); el.style.color = { up: 'var(--good)', down: 'var(--bad)', warn: 'var(--warn)', info: 'var(--ai)' }[t]; return el; };
+
+  const issueNames = { '404': '404', timeout: '超时', slow: '缓慢' };
+  function attention(insights) {
+    const reminders = insights.length ? h('ul', { class: 'ins' }, insights.map(i => h('li', GI.insIcon(i.tone),
+      i.page && GI.can(i.page) ? h('a', { href: GI.url(i.page, { extra: i.extra || {} }) }, i.text) : h('span', i.text))))
+      : GI.state.filters.length ? empty('筛选时不生成提醒', '清除筛选后可查看趋势提醒') : empty('没有明显变化', '出现突增、错误或未被抓取的页面时，会列在这里');
+    const sub = h('p', { class: 'cell-sub' }, '按所选时间与上一周期自动比较');
+    if (GI.state.share) return cell(5, '值得注意', {}, sub, reminders);
+
+    const query = GI.query(), body = h('div', { class: 'issue-list' }), help = h('span', { class: 'row' });
+    const origin = 'https://' + GI.state.site.domain;
+    const filter = h('select', { 'aria-label': '筛选异常类型', onchange: () => load(1, true) },
+      h('option', { value: '' }, '全部'), Object.entries(issueNames).map(([k, t]) => h('option', { value: k }, t)));
+    const head = h('div', { class: 'issue-head' }, filter, h('span', { class: 'row' }, '页面', help), h('span', { class: 'r' }, '访问次数'), h('span'));
+    const scope = GI.state.filters.some(f => f.dim !== 'page') && h('p', { class: 'cell-sub' }, '异常记录仅按日期和页面筛选');
+    const issues = h('div', { class: 'issues' }, scope, head, body);
+    const change = k => {
+      issues.hidden = k !== 'issues';
+      sub.hidden = reminders.hidden = k === 'issues';
+    };
+    const tabs = seg([['issues', '页面异常'], ['trends', '趋势提醒' + (insights.length ? ' ' + insights.length : '')]], 'issues', change);
+    const load = issuePager(body, query, () => ({ kind: filter.value }), d => {
+      GI.fill(help, GI.q(`仅统计在线日志，已归档的明细需先恢复。404 单独统计，${d.timeouts.join('、')} 计为超时，其他请求耗时满 ${d.slowMs / 1000} 秒计为缓慢。`));
+      if (!d.rows.length) return !d.connected ? empty('尚未接入服务器日志', '接入后可查看 404、超时和慢请求', h('a', { class: 'btn small', href: GI.url('install') }, '去接入'))
+        : empty(filter.value ? '没有这类异常' : '在线明细中未发现页面异常', '慢请求统计需要日志记录请求耗时');
+      return h('ul', d.rows.map(r => {
+        const label = r.url ? r.url.startsWith(origin + '/') ? r.url.slice(origin.length) : r.url.replace(/^https:\/\//, '') : r.path;
+        return h('li', h('button', { class: 'issue-row', 'aria-haspopup': 'dialog', 'aria-label': `${label}，${issueNames[r.kind]} ${F.int(r.n)} 次，查看明细`, onclick: () => issueDialog(r, query, d) },
+          tag(issueNames[r.kind], r.kind === 'slow' ? 'warn' : 'bad'), h('span', { class: 'ell', title: label }, label), h('span', { class: 'r' }, F.int(r.n))), issueLink(r));
+      }));
+    });
+    change('issues');
+    load(1);
+    return cell(5, '值得注意', { right: tabs }, issues, sub, reminders);
+  }
+
+  function issueLink(r) {
+    return r.url && h('a', { class: 'link page-visit', href: r.url, target: '_blank', rel: 'noopener noreferrer',
+      title: r.url, 'aria-label': `访问 ${r.url}（在新标签页中打开）` }, '访问', icon('refer', 13));
+  }
+
+  // 列表和弹窗使用同一批记录。翻页期间有新日志写入时，当前排名保持不变。
+  function issuePager(box, query, params, render) {
+    let request = 0, snapshot, asOf;
+    return async function load(page, reset = false) {
+      if (reset) { snapshot = asOf = undefined; box.replaceChildren(); }
+      const id = ++request, q = new URLSearchParams(query);
+      for (const [k, v] of Object.entries({ page, snapshot, asOf, ...params() })) if (v != null && v !== '') q.set(k, v);
+      box.setAttribute('aria-busy', 'true');
+      if (!box.childElementCount) GI.fill(box, empty('正在读取…'));
+      try {
+        const d = await GI.api.get('r/issues?' + q);
+        if (id !== request) return;
+        if (!d.rows.length && page > 1) return load(1, true);
+        snapshot = d.snapshot; asOf = d.asOf;
+        const pager = d.pages > 1 && h('div', { class: 'pager num' },
+          h('span', { role: 'status' }, `共 ${F.int(d.total)} 条`),
+          h('button', { class: 'btn small', disabled: page === 1, 'aria-label': '上一页', title: '上一页', onclick: () => load(page - 1) }, icon('left', 14)),
+          h('span', `${page} / ${d.pages}`),
+          h('button', { class: 'btn small', disabled: page === d.pages, 'aria-label': '下一页', title: '下一页', onclick: () => load(page + 1) }, icon('right', 14)));
+        GI.keepFocus(box, () => GI.fill(box, render(d), pager));
+      } catch (e) {
+        if (id === request) GI.fill(box, empty('无法读取异常记录', e.message, h('button', { class: 'btn small', onclick: () => load(page) }, '重试')));
+      } finally {
+        if (id === request) box.removeAttribute('aria-busy');
+      }
+    };
+  }
+
+  function issueDialog(r, query, { snapshot, asOf }) {
+    const box = h('div', { class: 'issue-detail' });
+    GI.dialog(`${issueNames[r.kind]} · ${F.int(r.n)} 次访问`, h('div', h('div', { class: 'dialog-lead' },
+      h('b', { class: 'issue-path' }, r.url || r.path), issueLink(r)), box));
+    issuePager(box, query, () => ({ path: r.path, url: r.url, kind: r.kind, snapshot, asOf }), d => {
+      if (!d.rows.length) return empty('未找到在线明细', '记录可能已归档，请刷新总览');
+      const elapsed = ms => ms == null ? '未记录' : ms < 1000 ? ms + ' ms' : ms / 1000 + ' 秒';
+      return [h('div', { class: 'issue-fields' }, h('span', '访问时间'), h('span', '访问者'), h('span', '来源页面'), h('span', { class: 'r' }, '状态码'), h('span', { class: 'r' }, '请求耗时')),
+        h('ul', d.rows.map(x => h('li', { class: 'issue-fields num' },
+          h('span', F.iso(x.ts), ' ', F.time(x.ts)), h('span', x.who), h('span', { class: 'muted' }, x.ref || '未记录'),
+          h('span', { class: 'r' }, x.status), h('span', { class: 'r' }, elapsed(x.ms)))))];
+    })(1);
+  }
 
   /* 单页弹窗：同一页面的人类与 AI 全貌 */
   GI.pageDialog = async path => {

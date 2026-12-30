@@ -12,7 +12,19 @@ parentPort.on('message', m => {
     let r;
     if (m.type === 'report') {
       const row = store.get('SELECT * FROM site WHERE pid=?', m.pid); if (!row) throw Object.assign(new Error('站点不存在'), { status: 404 }); if (!REPORTS.includes(m.name)) throw Object.assign(new Error('没有这个报表'), { status: 404 });
-      const t = performance.now(); store.db.exec('BEGIN'); let rep; try { rep = new Report(store, catalog, siteOf(row), new URLSearchParams(m.q), m.now, m.name); const out = rep[m.name](), need = { overview: 'HB', goals: 'H', referrals: 'H', crawlers: 'B', crawled: 'B' }[m.name], bad = need && rep.wantCmp ? [...need].filter(k => !rep['ok' + k]) : []; if (bad.length) out.noPrev = bad.length === need.length ? 'all' : bad[0]; r = JSON.stringify(out); } finally { try { store.db.exec('COMMIT'); } catch { /* 无事务 */ } }
+      // 任意长度的网址参与分组时允许 SQLite 将临时排序写到磁盘。跨月报表用序号限定快照，逐批释放分区。
+      const t = performance.now(), issues = m.name === 'issues';
+      store.db.exec(issues ? 'PRAGMA temp_store=FILE' : 'BEGIN');
+      try {
+        const rep = new Report(store, catalog, siteOf(row), new URLSearchParams(m.q), m.now, m.name);
+        const out = rep[m.name](), need = { overview: 'HB', goals: 'H', referrals: 'H', crawlers: 'B', crawled: 'B' }[m.name];
+        const bad = need && rep.wantCmp ? [...need].filter(k => !rep['ok' + k]) : [];
+        if (bad.length) out.noPrev = bad.length === need.length ? 'all' : bad[0];
+        r = JSON.stringify(out);
+      } finally {
+        if (issues) store.db.exec('PRAGMA temp_store=MEMORY');
+        else try { store.db.exec('COMMIT'); } catch { /* 无事务 */ }
+      }
       parentPort.postMessage({ id: m.id, body: r, ms: performance.now() - t }); return;
     }
     if (m.type === 'detach') { for (const x of m.months) store.detach(x); r = true; }

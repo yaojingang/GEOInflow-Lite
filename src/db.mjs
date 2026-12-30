@@ -2,6 +2,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
+import { legacyIssues } from './issues.mjs';
 import { LRU, monthOf, monthStart, nextMonth } from './util.mjs';
 
 const CORE = `
@@ -82,9 +83,16 @@ export class Store {
     if (this.parts.length >= 8) this.detach(this.parts[0]);
     const f = rawFile(this.dir, m); if (this.readOnly && !fs.existsSync(f)) return null;
     this.db.exec(`ATTACH '${f.replaceAll("'", "''")}' AS ${n}`); this.db.exec(`PRAGMA ${n}.cache_size=-8000;`);
-    if (!this.readOnly) this.db.exec(`PRAGMA ${n}.journal_mode=WAL; PRAGMA ${n}.synchronous=NORMAL; PRAGMA ${n}.journal_size_limit=33554432; ${RAW(n)}`);
+    if (!this.readOnly) {
+      this.db.exec(`PRAGMA ${n}.journal_mode=WAL; PRAGMA ${n}.synchronous=NORMAL; PRAGMA ${n}.journal_size_limit=33554432; ${RAW(n)}`);
+      // 建表与补齐同一事务完成，重启或重新挂载不会重复计数。
+      if (!this.hasIssues(n)) this.tx(() => this.db.exec(`
+        CREATE TABLE ${n}.issue(site INTEGER, ts INTEGER, id INTEGER, bot INTEGER, path TEXT, st INTEGER, ms INTEGER, ref TEXT, target TEXT, PRIMARY KEY(site,ts,id)) WITHOUT ROWID;
+        INSERT INTO ${n}.issue ${legacyIssues(n)};`));
+    }
     this.parts.push(m); return n;
   }
+  hasIssues(n) { return !!this.get(`SELECT 1 FROM ${n}.sqlite_master WHERE type='table' AND name='issue'`); }
   detach(m) { if (!this.parts.includes(m)) return; this.st.clear(); this.db.exec(`DETACH r${m}`); this.parts = this.parts.filter(x => x !== m); }
   /** 覆盖 [from, to) 的明细来源，可直接写在 FROM 后面 */
   src(table, from, to) {
@@ -92,8 +100,23 @@ export class Store {
     for (let m = monthOf(from); monthStart(m) < to; m = nextMonth(m)) if (have.has(m)) out.push(m);
     const use = out.slice(-8); // SQLite 默认最多同时挂载 10 个文件
     if (!use.length) return table === 'visit' ? `(SELECT ${VISIT_COLS.map(c => '0 AS ' + c).join(',')} WHERE 0)` : `(SELECT * FROM ${this.stub(table)} WHERE 0)`;
-    return '(' + use.map(m => `SELECT * FROM ${this.attach(m)}.${table}`).join(' UNION ALL ') + ')';
+    return '(' + use.map(m => {
+      const n = this.attach(m);
+      if (table === 'issue' && !this.hasIssues(n)) return legacyIssues(n);
+      return `SELECT * FROM ${n}.${table}`;
+    }).join(' UNION ALL ') + ')';
   }
-  stub(t) { const c = { pv: 'site,ts,id,v,u,path,eng,scroll', ev: 'site,ts,id,v,u,name,path,props', hit: 'site,ts,id,bot,path,st,bytes,ms,ver,ip,viol,ua' }[t].split(','); return `(SELECT ${c.map(x => '0 AS ' + x).join(',')})`; }
+  // 恢复归档后可能超过挂载上限。按月复制本站所选范围，查询结束即清理。
+  issueSource(site, from, to, snapshot) {
+    const months = listRaw(this.dir).filter(m => monthOf(from) <= m && monthStart(m) < to);
+    if (months.length <= 8) return this.src('issue', from, to);
+    this.db.exec(`DROP TABLE IF EXISTS temp.issue_range; CREATE TEMP TABLE issue_range AS SELECT * FROM ${this.stub('issue')} WHERE 0`);
+    for (const m of months) {
+      const src = this.src('issue', monthStart(m), monthStart(nextMonth(m)));
+      this.run(`INSERT INTO temp.issue_range SELECT * FROM ${src} WHERE site=? AND ts>=? AND ts<? AND id<=?`, site, from, to, snapshot);
+    }
+    return 'temp.issue_range';
+  }
+  stub(t) { const c = { pv: 'site,ts,id,v,u,path,eng,scroll', ev: 'site,ts,id,v,u,name,path,props', hit: 'site,ts,id,bot,path,st,bytes,ms,ver,ip,viol,ua', issue: 'site,ts,id,bot,path,st,ms,ref,target' }[t].split(','); return `(SELECT ${c.map(x => '0 AS ' + x).join(',')})`; }
   close() { try { if (!this.readOnly) this.db.exec('PRAGMA wal_checkpoint(TRUNCATE)'); } catch { /* 读者占用时跳过 */ } this.st.clear(); this.db.close(); }
 }

@@ -320,6 +320,41 @@ tr.row-detail > td { padding: 0; background: var(--sunken); white-space: normal;
 .ins li:first-child { border-top: 0; padding-top: 0; }
 .ins svg { flex: none; margin-top: 2px; }
 .ins a:hover { text-decoration: underline; }
+.issues { --kind: 54px; --count: 66px; --visit: 46px; --gap: 12px; }
+.issue-head, .issue-row { display: grid; grid-template-columns: var(--kind) minmax(0,1fr) var(--count); gap: var(--gap); align-items: center; }
+.issue-head { grid-template-columns: var(--kind) minmax(0,1fr) var(--count) var(--visit); color: var(--ink-3); font-size: 12.5px; margin: -6px 0 3px; }
+.issue-head select { border: 0; height: 28px; background: var(--surface); cursor: pointer; }
+.issue-head .row { gap: 5px; }
+.issue-head .q { cursor: help; }
+.issue-list li { display: flex; align-items: center; gap: var(--gap); border-top: 1px solid var(--line); }
+.issue-list .page-visit { flex: 0 0 var(--visit); justify-content: flex-end; font-size: 13px; }
+.issue-row { flex: 1; text-align: left; min-height: 38px; font-size: 13.5px; }
+.issue-row .tag { justify-self: start; }
+.issue-row .r { font-weight: 550; }
+.issue-row:hover .ell, .issue-row:focus-visible .ell { color: var(--ai); text-decoration: underline; }
+.issue-row:active { transform: scale(.99); }
+.issue-list:has(.pager) ul { min-height: 195px; }
+.issue-list .pager, .issue-detail .pager { font-size: 12.5px; padding-top: 8px; }
+.issue-list .pager span:first-child, .issue-detail .pager span:first-child { margin-right: auto; }
+.issue-list[aria-busy], .issue-detail[aria-busy] { cursor: progress; }
+.issue-fields { display: grid; grid-template-columns: 150px minmax(100px,1fr) minmax(120px,2.2fr) 56px 86px; gap: 16px; font-size: 12.5px; color: var(--ink-3); padding: 8px 0; }
+li.issue-fields { font-size: 13.5px; color: var(--ink); border-top: 1px solid var(--line); padding: 10px 0; }
+.issue-path, .issue-fields span { overflow-wrap: anywhere; }
+@media (max-width: 740px) {
+  div.issue-fields { display: none; }
+  li.issue-fields { grid-template-columns: 1fr auto; gap: 3px 12px; }
+  .issue-fields span:nth-child(3) { grid-area: 3 / 1 / 4 / -1; font-size: 12.5px; }
+  .issue-fields span:nth-child(3)::before { content: '来源 '; }
+  .issue-fields span:nth-child(4) { grid-area: 1 / 2; }
+  .issue-fields span:nth-child(4)::before { content: 'HTTP '; }
+  .issue-fields span:nth-child(5)::before { content: '耗时 '; }
+}
+@media (max-width: 420px) {
+  .issues { --kind: 48px; --count: 56px; --gap: 6px; }
+  .issue-row { min-height: 43px; }
+  .issue-list:has(.pager) ul { min-height: 220px; }
+  .cell:has(.issues) .seg button { padding: 0 7px; }
+}
 
 /* —— 浮层 —— */
 .pop { position: absolute; z-index: 60; background: var(--surface); border-radius: 10px; box-shadow: var(--shadow); padding: 6px; min-width: 200px; max-height: 70vh; overflow-y: auto; }

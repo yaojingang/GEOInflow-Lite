@@ -3,6 +3,7 @@ import { AI_PURPOSES } from './catalog.mjs';
 import { CH, CH_KEY, CH_NAME, PLATFORMS } from './channel.mjs';
 import { DIM } from './engine.mjs';
 import { VER_KEY } from './ip.mjs';
+import { SLOW_MS, TIMEOUTS } from './issues.mjs';
 import { VISIT_COLS, listRaw } from './db.mjs';
 import { CHINA, PROVINCES, aliases, isDomesticCity, placeName } from './places.mjs';
 import { HLL_M, addDays, dayKey, dayNum, dayStart, fromIso, hllAdd, hllCount, hourKey, isoDay, monthStart, numDay, tzOffset, weekStart } from './util.mjs';
@@ -527,6 +528,43 @@ export class Report {
       rows: rows.map(r => ({ path: this.S(r.path), title: this.title(r.path), visits: r.n }))
     };
   }
+  issues() {
+    const { q, s, site } = this, path = q.get('path'), kind = q.get('kind') || '';
+    const detail = path !== null, page = Number(q.get('page') ?? 1), size = detail ? 10 : 5;
+    const asOf = Number(q.get('asOf') ?? this.now), snapshot = Number(q.get('snapshot') ?? s.kv('seq', 0));
+    if (!Number.isSafeInteger(page * size) || !Number.isInteger(page) || page < 1 ||
+        !Number.isSafeInteger(asOf) || asOf < 0 || asOf > this.now || !Number.isSafeInteger(snapshot) || snapshot < 0 ||
+        (kind || detail) && !['404', 'slow', 'timeout'].includes(kind) || detail && (!path || path.length > 400))
+      throw Object.assign(new Error('请指定有效的异常类型、路径和页码'), { status: 400 });
+    // 序号固定已写入的记录，截止时间固定相对日期，跨过站点午夜仍能展开同一批明细。
+    const R = parseRange(q, site.tz, asOf), end = Math.min(asOf + 1, R.t1);
+    const where = ['site=?', 'ts>=?', 'ts<?', 'id<=?'], args = [site.id, R.t0, end, snapshot];
+    for (const f of this.F) if (f.dim === 'page') {
+      where.push(f.op === 'has' ? 'instr(lower(path),lower(?))>0' : f.op === 'not' ? 'path<>?' : 'path=?');
+      args.push(f.value);
+    }
+    if (kind) { where.push('kind=?'); args.push(kind); }
+    if (detail) {
+      where.push('path=?'); args.push(path);
+      if (q.has('url')) { where.push('url=?'); args.push(q.get('url')); }
+    }
+    // 旧记录只有统计路径，新记录按实际网址拆开同名的子域、尾斜杠和首页文件。
+    const source = s.issueSource(site.id, R.t0, end, snapshot);
+    const from = `FROM (SELECT *, CASE WHEN st=404 THEN '404' WHEN st IN (${TIMEOUTS}) THEN 'timeout' ELSE 'slow' END kind,
+      CASE WHEN target<>'' THEN target WHEN substr(path,1,1)='/' THEN ? || replace(path,'#','%23') ELSE '' END url
+      FROM ${source}) WHERE ${where.join(' AND ')}`;
+    const sql = detail
+      ? `SELECT ts,bot,st,ms,ref,count(*) OVER () total,max(id) OVER () latest ${from} ORDER BY ts DESC,id DESC`
+      : `SELECT path,kind,url,count(*) n,max(ts) last,count(*) OVER () total,max(max(id)) OVER () latest ${from}
+         GROUP BY path,kind,url ORDER BY n DESC,last DESC,path,kind,url`;
+    const data = s.all(sql + ' LIMIT ? OFFSET ?', 'https://' + site.domains[0], ...args, size, (page - 1) * size);
+    const total = data[0]?.total || 0;
+    const rows = data.map(r => detail
+      ? { ts: r.ts, status: r.st, ms: r.ms, ref: r.ref, who: r.bot == null ? '浏览器' : this.cat.get(r.bot).name }
+      : { path: r.path, kind: r.kind, n: r.n, url: r.url });
+    return { rows, total, pages: Math.ceil(total / size), snapshot: data[0]?.latest ?? 0, asOf,
+      connected: this.connected(), slowMs: SLOW_MS, timeouts: TIMEOUTS };
+  }
   hits() {
     if (!this.connected()) return { connected: false }; const { R, q } = this, a = Math.max(R.t0, this.hot), id = this.site.id, w = [], args = [], [bt, bi] = (q.get('before') || '').split('-').map(Number); if (q.get('bot')) { w.push('bot=?'); args.push(+q.get('bot')); } if (/^[2-5]$/.test(q.get('st') || '')) { w.push('st>=? AND st<?'); args.push(+q.get('st') * 100, +q.get('st') * 100 + 100); } if (q.get('q')) { w.push('path IN (SELECT id FROM dict WHERE instr(lower(s),lower(?))>0)'); args.push(q.get('q')); } if (bt) { w.push('(ts<? OR (ts=? AND id<?))'); args.push(bt, bt, bi || 0); }
     const rows = this.s.all(`SELECT * FROM ${this.s.src('hit', a, R.t1)} WHERE site=? AND ts>=? AND ts<? ${w.length ? 'AND ' + w.join(' AND ') : ''} ORDER BY ts DESC,id DESC LIMIT 101`, id, a, R.t1, ...args), more = rows.length > 100; if (more) rows.pop(); const l = rows.at(-1);
@@ -573,6 +611,6 @@ const dirOf = p => { const s = p.split('?')[0].split('/').filter(Boolean); retur
 const FCOL = { page: 'path', entry: 'entry', channel: 'ch', source: '(src>>3)', country: 'country', region: 'region', city: 'city', browser: 'br', os: 'os', device: 'dev', lang: 'lang', campaign: 'ucmp', aiplat: 'plat' };
 const DCOL = { channel: 'ch', source: 'src', usrc: 'usrc', umed: 'umed', campaign: 'ucmp', country: 'country', region: 'region', city: 'city', browser: 'br', os: 'os', device: 'dev', screen: 'scr', lang: 'lang' };
 /** 支持筛选的报表；其余报表的部分数字无法按访问筛选，忽略筛选以免口径混用 */
-export const FILTERED = new Set(['overview', 'sources', 'pages', 'audience', 'visits']);
-export const REPORTS = ['overview', 'page', 'sources', 'pages', 'audience', 'goals', 'retention', 'visits', 'visit', 'options', 'crawlers', 'bot', 'crawled', 'referrals', 'referralPages', 'hits', 'summary', 'auditStats'];
+export const FILTERED = new Set(['overview', 'sources', 'pages', 'audience', 'visits', 'issues']);
+export const REPORTS = ['overview', 'page', 'sources', 'pages', 'audience', 'goals', 'retention', 'visits', 'visit', 'options', 'crawlers', 'bot', 'crawled', 'referrals', 'referralPages', 'issues', 'hits', 'summary', 'auditStats'];
 export { isoDay };

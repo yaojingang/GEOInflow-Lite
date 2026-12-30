@@ -62,7 +62,8 @@ export class Maintainer {
     if (skip.length) {
       const db = new DatabaseSync(f + '.tmp');
       try {
-        for (const table of ['visit', 'pv', 'ev', 'hit']) {
+        for (const table of ['visit', 'pv', 'ev', 'hit', 'issue']) {
+          if (table === 'issue' && !db.prepare("SELECT 1 FROM sqlite_master WHERE name='issue'").get()) continue;
           const del = db.prepare(`DELETE FROM ${table} WHERE site=?`);
           for (const site of skip) del.run(site.id);
         }

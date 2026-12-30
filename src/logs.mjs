@@ -62,15 +62,17 @@ export class Parser {
     const m = CLF.exec(l); if (!m) return null; const r = request(unesc(m[12])); if (!r) return null;
     if (this.format !== 'combined') this.format = m[16] === undefined ? 'common' : m[1] ? 'vhost' : 'combined';
     const extra = m[17] || '', docs = DOC_TAIL.exec(extra), tail = docs ? extra.slice(0, docs.index) : extra;
-    const xff = /"((?:\d{1,3}\.){3}\d{1,3}[^"]*|[0-9a-f:]{6,}[^"]*)"/i.exec(tail)?.[1] || '', rt = /(?:^|\s|=)(\d+\.\d{3})(?=\s|$)/.exec(tail)?.[1];
+    const xff = /"((?:\d{1,3}\.){3}\d{1,3}[^"]*|[0-9a-f:]{6,}[^"]*)"/i.exec(tail)?.[1] || '', rt = /(?:^|\s|=)"?(\d+\.\d{3})"?(?=\s|$)/.exec(tail)?.[1];
     const fields = docs && { contentType: docs[1], range: docs[2], dnt: docs[3], gpc: docs[4], purpose: docs[5], attachment: docs[6] };
     return { ...fields, host: m[1] && !cleanIp(m[1]) && m[1].includes('.') ? m[1] : '', ip: m[2], ts: clfTime(m), method: r.method, path: r.path, status: +m[13], bytes: m[14] === '-' ? 0 : +m[14], ref: m[15] && m[15] !== '-' ? unesc(m[15]) : '', ua: m[16] && m[16] !== '-' ? unesc(m[16]) : '', xff, ms: rt ? Math.round(rt * 1000) : null };
   }
   json(l) {
     let o; try { o = JSON.parse(l); } catch { return null; } if (o.msg && o.logger && !o.request) return undefined; this.format = 'json'; const rq = typeof o.request === 'string' ? request(o.request) : null;
     const ts = anyTime(pick(o, ['msec', 'time_iso8601', 'ts', 'time_local', 'timestamp', '@timestamp', 'time', 'start_time', 'date'])), url = String(rq?.path || pick(o, ['request>uri', 'request_uri', 'uri', 'path', 'url', 'RequestPath']) || ''), st = +pick(o, ['status', 'status_code', 'statusCode', 'DownstreamStatus', 'response>status']);
-    if (!ts || !url || !st) return null; const dur = pick(o, ['request_time', 'duration', 'responseTime', 'latency']);
-    return { ...documentFields(o), host: String(pick(o, ['host', 'request>host', 'http_host', 'server_name', 'RequestHost']) || '').replace(/:\d+$/, '').toLowerCase(), ip: String(pick(o, ['remote_addr', 'request>client_ip', 'request>remote_ip', 'client_ip', 'clientip', 'remote_ip', 'ip', 'ClientHost']) || ''), ts, method: rq?.method || String(pick(o, ['request_method', 'request>method', 'method', 'RequestMethod']) || 'GET'), path: url.replace(/^https?:\/\/[^/]+/i, '') || '/', status: st, bytes: +pick(o, ['body_bytes_sent', 'bytes_sent', 'size', 'bytes', 'DownstreamContentSize']) || 0, ref: String(pick(o, ['http_referer', 'referer', 'referrer', 'request>headers>Referer', 'request_Referer']) || '').replace(/^-$/, ''), ua: String(pick(o, ['http_user_agent', 'user_agent', 'userAgent', 'ua', 'agent', 'request>headers>User-Agent', 'request_User-Agent']) || ''), xff: String(pick(o, ['http_x_forwarded_for', 'x_forwarded_for', 'request>headers>X-Forwarded-For']) || '').replace(/^-$/, ''), ms: dur == null || isNaN(+dur) ? null : Math.round(+dur * (+dur > 1e6 ? 1e-6 : 1000)) };
+    if (!ts || !url || !st) return null; const ms = pick(o, ['ms', 'duration_ms', 'request_time_ms', 'response_time_ms']);
+    const dur = ms ?? pick(o, ['request_time', 'duration', 'responseTime', 'latency']);
+    const elapsed = dur != null && Number.isFinite(+dur) && +dur >= 0 ? Math.round(+dur * (ms != null ? 1 : +dur > 1e6 ? 1e-6 : 1000)) : null;
+    return { ...documentFields(o), host: String(pick(o, ['host', 'request>host', 'http_host', 'server_name', 'RequestHost']) || '').replace(/:\d+$/, '').toLowerCase(), ip: String(pick(o, ['remote_addr', 'request>client_ip', 'request>remote_ip', 'client_ip', 'clientip', 'remote_ip', 'ip', 'ClientHost']) || ''), ts, method: rq?.method || String(pick(o, ['request_method', 'request>method', 'method', 'RequestMethod']) || 'GET'), path: url.replace(/^https?:\/\/[^/]+/i, '') || '/', status: st, bytes: +pick(o, ['body_bytes_sent', 'bytes_sent', 'size', 'bytes', 'DownstreamContentSize']) || 0, ref: String(pick(o, ['http_referer', 'referer', 'referrer', 'request>headers>Referer', 'request_Referer']) || '').replace(/^-$/, ''), ua: String(pick(o, ['http_user_agent', 'user_agent', 'userAgent', 'ua', 'agent', 'request>headers>User-Agent', 'request_User-Agent']) || ''), xff: String(pick(o, ['http_x_forwarded_for', 'x_forwarded_for', 'request>headers>X-Forwarded-For']) || '').replace(/^-$/, ''), ms: elapsed };
   }
   w3c(l) {
     const v = l.split(' '), f = this.fields; if (v.length < f.length) return null; const g = k => { const x = v[f.indexOf(k)]; return x === undefined || x === '-' ? '' : x; }, dec = s => s.replace(/\+/g, ' ');
@@ -86,6 +88,7 @@ export function feed(engine, site, r) {
   const xs = r.xff ? r.xff.split(',').map(cleanIp).filter(Boolean) : []; let ip = cleanIp(r.ip); if (xs.length && (site.opt.cdn || !ip || isPrivate(ip))) ip = xs.find(x => !isPrivate(x)) || ip;
   const bot = engine.catalog.match(r.ua);
   if (bot) { if (r.method === 'OPTIONS') return 'skip'; engine.hit(site, { ...r, ip, bot }); return 'bot'; }
+  engine.issue(site, r);
   if (r.method !== 'GET') return 'human';
   const documentView = !site.opt.humanFromLog;
   if (documentView) {

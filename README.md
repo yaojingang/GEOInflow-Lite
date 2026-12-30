@@ -154,6 +154,16 @@ done
 
 支持 Nginx、Apache、Caddy、IIS 和 JSON 格式的日志，会自动识别，日志切割后自动续读。
 
+### 排查 404、超时和慢请求
+
+在「数据总览 → 值得注意 → 页面异常」中，按异常类型筛选，点击网址或次数查看每次请求的时间、访问者、来源页、状态码和耗时。点右侧「访问」可在新标签页打开该网址。列表每页 5 条，按异常次数从多到少排列。
+
+统计范围是所选日期内仍在线的服务器日志明细，包含浏览器和爬虫的 GET、HEAD 页面请求。404 单独统计，408、504、524 归为超时，其余请求耗时达到 3 秒归为缓慢。每次请求只计一次。这里的耗时取自服务器日志，浏览器渲染时间不在内。
+
+日志没有耗时字段时，仍可查看 404 和超时。Nginx 的 combined 格式可在 `"$http_user_agent"` 后加 ` rt=$request_time`，使用下方混合统计格式时放在 `gi_type` 前。JSON 日志可用 `request_time`（秒）或 `ms`（毫秒）。
+
+网页脚本单独接入时无法提供这些记录。升级前仅能查询已保存的爬虫明细。已归档的月份可在「系统设置 → 数据」中恢复。公开分享页保留趋势提醒，不显示异常明细。
+
 ### 同时统计网页和文档
 
 在「系统设置 → 统计方式 → 真人访问」选择「混合统计」。HTML 由网页脚本计数，服务器日志补充 PDF、DOC、DOCX 访问。转换为 PDF 的 Word 和没有扩展名的短链接都按实际响应类型识别。只记录成功的 GET，分段响应只取从字节 0 开始的请求。同一访客在 10 秒内重复打开同一路径计一次。日志无法提供阅读时长和滚动深度。
@@ -172,7 +182,7 @@ log_format gi_docs '$remote_addr - $remote_user [$time_local] "$request" $status
 - `1` 允许直接打开或主动下载的文档，以及响应类型匹配的 PPT、PPTX、XLS、XLSX 和 ZIP。成功状态、分段、去重和隐私规则同样生效。
 - 省略该字段时沿用 PDF、DOC、DOCX 的统计范围。
 
-JSON 日志可以使用 `sent_http_content_type`、`sent_http_content_range`、`http_dnt`、`http_sec_gpc`、`http_sec_purpose`。普通 combined 日志缺少响应类型时仅用于爬虫统计。启用前请检查日志字段，并用 `nginx -t` 验证配置。
+JSON 日志可以使用 `sent_http_content_type`、`sent_http_content_range`、`http_dnt`、`http_sec_gpc`、`http_sec_purpose`。普通 combined 日志缺少响应类型时可统计爬虫和页面异常，无法补充文档浏览量。启用前请检查日志字段，并用 `nginx -t` 验证配置。
 
 网站在 CDN 后面时，日志里要有真实访客 IP，否则所有爬虫都会显示为「疑似伪造」。Nginx 可以在日志格式末尾加上 `"$http_x_forwarded_for"`，再到「系统设置」里打开「网站使用了 CDN」。
 

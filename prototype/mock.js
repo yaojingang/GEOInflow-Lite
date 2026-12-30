@@ -41,8 +41,24 @@
     const visits = PLAT.find(p => p[0] === id)?.[3] || 0, weights = [0, 38, 60, 76, 88, 96, 100];
     return landing.map((p, i) => ({ ...p, visits: Math.round(visits * weights[i + 1] / 100) - Math.round(visits * weights[i] / 100) })).filter(r => r.visits);
   };
+  const issues = [
+    ['/products/old-series', '404', 36], ['/guide/color-temperature', 'slow', 24], ['/catalog', 'timeout', 13],
+    ['/news/lighting-fair', '404', 9], ['/products/downlight', 'slow', 8], ['/guide/track', '404', 6],
+    ['/cases/showroom', '404', 5], ['/contact-us', '404', 4], ['/downloads/2024.pdf', '404', 2]
+  ].map(([path, kind, n]) => ({ path, kind, n }));
   const R = {
     live: () => ({ active: 14 }),
+    issues: q => {
+      const kind = q.get('kind'), path = q.get('path'), size = path ? 10 : 5, start = (Number(q.get('page') || 1) - 1) * size;
+      const domain = q.get('site') === site2.pid ? site2.domain : site.domain;
+      const list = issues.filter(r => !kind || r.kind === kind).map(r => ({ ...r, url: 'https://' + domain + r.path }));
+      const data = path ? Array.from({ length: list.find(r => r.path === path)?.n || 0 }, (_, i) => ({
+        ts: now - (i + 1) * 79500, who: ['浏览器', 'GPTBot', 'ClaudeBot'][i % 3],
+        ref: i % 3 === 0 ? domain + '/products' : '', status: { '404': 404, slow: 200, timeout: 504 }[kind],
+        ms: (kind === '404' ? 32 : kind === 'timeout' ? 30000 : 3240) + i * 7
+      })) : list;
+      return { rows: data.slice(start, start + size), total: data.length, pages: Math.ceil(data.length / size), snapshot: 1, asOf: now, slowMs: 3000, timeouts: [408, 504, 524], connected: true };
+    },
     overview: q => ({ kpi: { uv: kv(sum(uv), sum(prev.uv)), pv: kv(sum(pv), sum(prev.pv)), visits: kv(sum(visits), sum(prev.visits)), bounce: kv(.412, .438), eng: kv(76, 71), ai: kv(sum(ai), sum(prev.ai)), aiRef: kv(sum(aiRef), sum(prev.aiRef)), aiPages: kv(118, 96), ratio: kv(sum(ai) / sum(aiRef), 20.1) }, uvNote: '按天去重后相加；开启访客标识后可跨天去重', series: { ...trendAxis(q), uv, pv, visits, ai, search, other, aiRef, prev }, platforms: PLAT.map(([id, name, crawl, ref]) => ({ id, name, crawl, ref })), pages: pages.map(p => ({ path: p.path, title: p.title, pv: p.pv, ai: p.ai })), channels: chans.map(([key, visits]) => ({ key, visits })), heat: { human: heat(90, day), ai: heat(60, flat) },
       insights: [{ tone: 'up', text: 'AI 抓取比上期增加 34%，主要来自 GPTBot 与 ClaudeBot', page: 'crawlers' }, { tone: 'warn', text: 'Amazonbot 有 5.8% 的请求返回 4xx，集中在 /products/old-series', page: 'crawled' }, { tone: 'up', text: '来自豆包的访问翻倍，多数落在「色温怎么选」', page: 'referrals' }, { tone: 'info', text: '站点地图中有 23 个页面从未被 AI 抓取', page: 'crawled' }, { tone: 'down', text: '社交媒体带来的访问比上期减少 18%', page: 'sources' }], setup: [], places: [['广东省', 612], ['浙江省', 420], ['上海市', 388], ['江苏省', 344], ['中国台湾省', 154], ['美国', 142]].map(([name, uv]) => ({ name, uv })) }),
     page: () => ({ title: PAGES[2][1], url: 'https://qinghe-light.example/guide/color-temperature', pv: 868, pvPrev: 720, eng: 118, ai: 562, aiPrev: 410, aiRef: 74, series: { labels, full, pv: ser(124, .3), ai: ser(80, .6) }, sources: [{ name: '百度', n: 210 }, { name: '豆包', n: 74 }, { name: '直接访问', n: 60 }], bots: bots.slice(0, 6).map(b => ({ name: b.name, n: Math.round(b.hits / 9) })) }),
@@ -71,7 +87,7 @@
     hits: () => ({ connected: true, next: '1', bots: bots.map(b => ({ id: b.id, name: b.name })), rows: Array.from({ length: 40 }, (_, i) => { const b = bots[ri(0, 13)]; return { ts: now - i * 52e3, bot: b.name, purpose: b.purpose, path: PAGES[ri(0, 14)][0], status: rnd() > .92 ? 404 : rnd() > .9 ? 304 : 200, bytes: ri(8000, 60000), ms: ri(12, 240), verify: b.verify, ip: `20.171.207.${ri(1, 250)}` }; }) })
   };
   const A = {
-    me: () => ({ user: 'admin', role: 'admin', version: '1.1.2' }), sites: () => [site, site2], login: () => ({}), logout: () => ({}),
+    me: () => ({ user: 'admin', role: 'admin', version: '1.2.0' }), sites: () => [site, site2], login: () => ({}), logout: () => ({}),
     'sites/summary': () => [
       { ...site, uv: sum(uv), pv: sum(pv), ai: sum(ai), aiRef: sum(aiRef), up: uv.slice(0, -1), down: ai.slice(0, -1),
         trend: { full: trendDates, hover: dailyTitles('7d'), uvPrev: prev.uv, aiPrev: prev.ai },
@@ -86,7 +102,7 @@
     'sites/demo/install': () => ({ snippet: '<script defer src="https://stats.example.com/t.js?s=demo"></script>', scriptSize: 1610, tracker: { last: now - 4e4 }, logs: { last: now - 9e4 }, found: ['/www/wwwlogs/qinghe-light.example.log', '/var/log/nginx/access.log'], sources: [{ id: 1, name: '/www/wwwlogs/qinghe-light.example.log', format: 'combined', lines: 182044, bad: 3, last: now - 9e4 }], agent: "curl -fsSL 'https://stats.example.com/agent.sh' | sh -s -- \\\n  --key gi_demo_key --log /var/log/nginx/access.log", worker: 'export default {\n  async fetch(req, env, ctx) {\n    const res = await fetch(req);\n    // …\n    return res;\n  }\n}', php: "<?php\nrequire __DIR__ . '/geoinflow.php';" }),
     'sites/demo': () => ({ ...site, persist: true, humanFromLog: false, dnt: true, keepQuery: [], exclude: ['/admin/*'], share: null }),
     'sites/demo/goals': () => ({ goals: [], rebuilding: false }),
-    system: () => ({ version: '1.1.2', node: '24.23.0', sqlite: '3.54.1', uptime: 864e3, memory: 88e6, dir: '/opt/geoinflow-lite/data', written: 1840221, pending: 12, cacheHit: .86, maintained: now - 5 * 36e5, storage: { rollup: 14e6, hot: 62e6, cold: 9e6 }, settings: { rawDays: 90, archiveMonths: 12, autoRanges: true }, archives: [{ name: 'raw-202608', size: 4.6e6 }, { name: 'raw-202607', size: 4.4e6 }], ranges: { count: 1482, at: now - 8 * 36e5 }, geo: { region: true, name: 'ip2region', v4: true, v6: true } }),
+    system: () => ({ version: '1.2.0', node: '24.23.0', sqlite: '3.54.1', uptime: 864e3, memory: 88e6, dir: '/opt/geoinflow-lite/data', written: 1840221, pending: 12, cacheHit: .86, maintained: now - 5 * 36e5, storage: { rollup: 14e6, hot: 62e6, cold: 9e6 }, settings: { rawDays: 90, archiveMonths: 12, autoRanges: true }, archives: [{ name: 'raw-202608', size: 4.6e6 }, { name: 'raw-202607', size: 4.4e6 }], ranges: { count: 1482, at: now - 8 * 36e5 }, geo: { region: true, name: 'ip2region', v4: true, v6: true } }),
     bots: () => ({ collectedAt: '2026-12-23', list: bots.map(b => ({ id: b.id, name: b.name, vendor: b.vendor, purpose: b.purpose, robots: b.id % 3 ? true : null, verify: b.verify === 'none' ? '' : '官方 IP 段', evidence: b.id === 8 ? 'secondary' : 'official', doc: 'https://example.com/' })) }),
     users: () => users,
     account: () => ({ sessions: [{ id: 1, device: 'Chrome · macOS', seen: now, current: true }, { id: 2, device: 'Safari · iOS', seen: now - 2 * 864e5 }], hasToken: false }),
