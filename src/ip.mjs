@@ -21,7 +21,9 @@ export function cleanIp(s) {
 }
 export function isPrivate(ip) {
   if (net.isIPv4(ip)) { const n = v4(ip); return n >>> 24 === 10 || n >>> 24 === 127 || n >>> 24 === 0 || n >>> 20 === 0xac1 || n >>> 16 === 0xc0a8 || n >>> 16 === 0xa9fe || n >>> 22 === 0x191 || n >>> 28 >= 14; }
-  return ip === '::' || ip === '::1' || /^(fc|fd|fe[89ab])/i.test(ip);
+// IPv4 映射/兼容形式的 IPv6（如 ::ffff:127.0.0.1、::ffff:7f00:1）按内嵌的 IPv4 判断，否则会绕过内网检查
+  if (net.isIPv6(ip)) { const n = v6(ip); if (n >> 32n === 0n || n >> 32n === 0xffffn) { const a = Number(n & 0xffffffffn); return isPrivate([a >>> 24, a >>> 16 & 255, a >>> 8 & 255, a & 255].join('.')); } }
+  return /^(fc|fd|fe[89ab])/i.test(ip);
 }
 /** CIDR 集合，v4 用整数二分，v6 用 BigInt 二分 */
 export class Cidrs {

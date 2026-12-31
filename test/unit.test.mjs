@@ -57,7 +57,7 @@ test('去重估算：1 万访客误差在 4% 以内', () => {
 test('限流器：突发用完后拒绝，随时间恢复', () => { const l = new Limiter(1, 3); assert.deepEqual([1, 2, 3, 4].map(() => l.ok('a', 1000)), [true, true, true, false]); assert.equal(l.ok('b', 1000), true); assert.equal(l.ok('a', 2100), true); });
 
 test('IP：IPv4、IPv6、映射地址与 CIDR', () => {
-  assert.equal(cleanIp('::ffff:8.8.8.8'), '8.8.8.8'); for (const x of ['10.0.0.1', '192.168.1.1', '172.16.0.9', '127.0.0.1', '::1', 'fd00::1', '169.254.169.254', 'fe80::1']) assert.ok(isPrivate(x), x); for (const x of ['8.8.8.8', '2606:4700::1111', '172.32.0.1']) assert.ok(!isPrivate(x), x);
+  assert.equal(cleanIp('::ffff:8.8.8.8'), '8.8.8.8'); for (const x of ['10.0.0.1', '192.168.1.1', '172.16.0.9', '127.0.0.1', '::', '::1', 'fd00::1', '169.254.169.254', 'fe80::1', '::ffff:127.0.0.1', '::ffff:7f00:1', '0:0:0:0:0:ffff:169.254.169.254', '::ffff:10.0.0.1', '::127.0.0.1']) assert.ok(isPrivate(x), x); for (const x of ['8.8.8.8', '2606:4700::1111', '172.32.0.1', '::ffff:8.8.8.8', '::ffff:808:808']) assert.ok(!isPrivate(x), x);
   const c = new Cidrs(['20.171.206.0/24', '2001:db8::/32']); assert.ok(c.has('20.171.206.77')); assert.ok(!c.has('20.171.207.1')); assert.ok(c.has('2001:db8:1::5')); assert.ok(!c.has('2001:db9::1'));
   assert.deepEqual(extractCidrs('{"creationTime":"2026-01-02T00:00:00","prefixes":[{"ipv4Prefix":"1.2.3.0/24"},{"ipv6Prefix":"2a01::/48"}]}'), ['1.2.3.0/24', '2a01::/48']);
 });
